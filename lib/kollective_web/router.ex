@@ -562,6 +562,7 @@ defmodule KollectiveWeb.Router do
 
     # ─── 🏷️ HASHTAG TIMELINE DISCOVERY STREAM ───
     get("/timelines/tag/:tag", HashtagController, :show)
+    get("/hashtags/:tag", HashtagController, :show)
     post("/tags/:tag/follow", HashtagController, :follow)
     post("/tags/:tag/unfollow", HashtagController, :unfollow)
     get("/followed_tags", HashtagController, :followed_tags)

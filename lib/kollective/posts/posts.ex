@@ -4290,70 +4290,121 @@ defmodule Kollective.Posts.Posts do
   end
 
   @doc """
-  The definitive hashtag timeline retrieval pass.
-  Queries posts containing the target tag token, respects regional category/scope sliders,
-  applies user-defined mute phrase filters in RAM, and extracts look-ahead cursors .
+  Fetches the paginated hashtag timeline used by `GET /api/v1/hashtags/:tag`
+  and `GET /api/v1/timelines/tag/:tag`.
+
+  Matching is case-insensitive (hashtag names are stored lowercased), supports
+  the `all | local | state | country` scope filters, and uses a `limit + 1`
+  look-ahead so `has_more` / `next_cursor` terminate cleanly.
   """
   def list_hashtag_timeline(%Kollective.Accounts.User{} = user, tag_name, params \\ %{}) do
-    limit = Map.get(params, "limit", 20)
-    cursor = Map.get(params, "cursor")
+    tag = normalize_hashtag_name(tag_name)
 
-    # Normalize the incoming tag string to lower case to match indexing profiles
-    normalized_tag = String.downcase(tag_name)
+    if tag == "" do
+      %{entries: [], next_cursor: nil, has_more: false, post_count: 0, tag: ""}
+    else
+      limit = normalize_hashtag_limit(params)
+      cursor = params["cursor"] || params["max_id"]
+      scope = params["scope"] || params["tab"]
 
-    # 1. Base query scanning the index join table directly
-    base_query =
-      from(p in Post,
-        # 1. Join directly on the Hashtag schema using a regular where clause
-        join: h in Hashtag,
-        on: h.name == ^normalized_tag,
-        # 2. Join the many-to-many table using its schema or the correct binding
-        join: ph in "posts_hashtags",
-        on: ph.post_id == p.id and ph.hashtag_id == h.id,
-        where: p.status == :published,
-        preload: [:author, :attachments]
-      )
+      base_query =
+        from(p in Post,
+          join: h in Hashtag,
+          on: h.name == ^tag,
+          join: ph in "posts_hashtags",
+          on: ph.post_id == p.id and ph.hashtag_id == h.id,
+          where: p.status == :published,
+          where: is_nil(p.deleted_at)
+        )
 
-    # Apply dynamic keyset pagination matching your primary index keys
-    query =
-      if cursor,
-        do: from(p in base_query, where: p.id < ^cursor),
-        else: base_query
+      post_count =
+        Repo.one(
+          from(p in Post,
+            join: h in Hashtag,
+            on: h.name == ^tag,
+            join: ph in "posts_hashtags",
+            on: ph.post_id == p.id and ph.hashtag_id == h.id,
+            where: p.status == :published,
+            where: is_nil(p.deleted_at),
+            select: count(p.id)
+          )
+        )
 
-    # 2. OPTIMIZATION SLIDERS (Inject category or geo filters if passed from React tabs)
-    query =
-      case params["category"] || params[:category] do
-        nil -> query
-        cat_str -> from(p in query, where: p.category == ^to_string(cat_str))
+      raw_posts =
+        base_query
+        |> filter_by_geographic_scope(user, scope)
+        |> apply_cursor_pagination(cursor)
+        |> order_by([p], desc: p.id)
+        |> limit(^(limit + 1))
+        |> preload([:author, :attachments, hashtags: [], poll: :options])
+        |> Repo.all()
+
+      has_more = length(raw_posts) > limit
+      page_posts = Enum.take(raw_posts, limit)
+
+      active_filters = Kollective.Posts.UserFilter.list_active_filters(user)
+      mute_regex = Kollective.Posts.UserFilter.compile_regex_pattern(active_filters)
+
+      filtered_posts =
+        if mute_regex do
+          Enum.reject(page_posts, fn post -> Regex.run(mute_regex, post.content || "") end)
+        else
+          page_posts
+        end
+
+      hydrated_entries = hydrate_virtual_fields(filtered_posts, user)
+
+      next_cursor =
+        if has_more do
+          case List.last(page_posts) do
+            nil -> nil
+            last_post -> to_string(last_post.id)
+          end
+        end
+
+      %{
+        entries: hydrated_entries,
+        next_cursor: next_cursor,
+        has_more: has_more,
+        post_count: post_count,
+        tag: tag
+      }
+    end
+  end
+
+  defp normalize_hashtag_name(tag_name) when is_binary(tag_name) do
+    tag_name
+    |> String.trim()
+    |> String.trim_leading("#")
+    |> String.downcase()
+  end
+
+  defp normalize_hashtag_name(_), do: ""
+
+  defp normalize_hashtag_limit(params) do
+    requested =
+      case Map.get(params, "limit") do
+        nil ->
+          20
+
+        "" ->
+          20
+
+        value when is_integer(value) ->
+          value
+
+        value when is_binary(value) ->
+          case Integer.parse(value) do
+            {parsed, _rest} -> parsed
+            :error -> 20
+          end
+
+        _other ->
+          20
       end
 
-    raw_posts =
-      query
-      |> order_by([p], desc: p.id)
-      |> limit(^limit)
-      |> Repo.all()
-
-    # 3. USER CURATION FILTER INTERCEPTION MASK
-    active_filters = UserFilter.list_active_filters(user)
-    mute_regex = UserFilter.compile_regex_pattern(active_filters)
-
-    filtered_posts =
-      if mute_regex do
-        Enum.reject(raw_posts, fn post -> Regex.run(mute_regex, post.content || "") end)
-      else
-        raw_posts
-      end
-
-    # Wrap in your unified response contract shape expected by index controllers
-    next_cursor =
-      case List.last(filtered_posts) do
-        nil -> nil
-        last_item -> to_string(last_item.id)
-      end
-
-    %{
-      entries: filtered_posts,
-      next_cursor: next_cursor
-    }
+    requested
+    |> max(1)
+    |> min(50)
   end
 end

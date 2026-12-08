@@ -5,20 +5,32 @@ defmodule KollectiveWeb.HashtagController do
   alias Kollective.Hashtags.Hashtags
   alias KollectiveWeb.HashtagJSON
 
-  # GET /api/v1/timelines/tag/:tag
-  # Accessible optional parameters: ?cursor=01J0A...&limit=20&category=voice
+  # GET /api/v1/timelines/tag/:tag and GET /api/v1/hashtags/:tag
+  # Accessible optional parameters: ?cursor=01J0A...&limit=20&scope=local|state|country
   def show(conn, %{"tag" => tag_name} = params) do
     current_user = conn.assigns.current_user
 
-    # Execute the single-pass index query context block
-    %{entries: entries, next_cursor: next_cursor} =
-      Posts.list_hashtag_timeline(current_user, tag_name, params)
+    %{
+      entries: entries,
+      next_cursor: next_cursor,
+      has_more: has_more,
+      post_count: post_count,
+      tag: normalized_tag
+    } = Posts.list_hashtag_timeline(current_user, tag_name, params)
 
     is_following = Hashtags.is_following_tag?(current_user, tag_name)
 
     conn
     |> put_status(:ok)
-    |> json(HashtagJSON.timeline(tag_name, entries, next_cursor, is_following))
+    |> json(
+      HashtagJSON.timeline(
+        normalized_tag,
+        entries,
+        next_cursor,
+        is_following,
+        %{has_more: has_more, post_count: post_count}
+      )
+    )
   end
 
   # POST /api/v1/tags/:tag/follow
@@ -59,15 +71,27 @@ defmodule KollectiveWeb.HashtagController do
   def show_by_query(conn, %{"tag" => tag_name} = params) do
     current_user = conn.assigns.current_user
 
-    # Invoke your optimized, single-pass index query context block
-    %{entries: entries, next_cursor: next_cursor} =
-      Posts.list_hashtag_timeline(current_user, tag_name, params)
+    %{
+      entries: entries,
+      next_cursor: next_cursor,
+      has_more: has_more,
+      post_count: post_count,
+      tag: normalized_tag
+    } = Posts.list_hashtag_timeline(current_user, tag_name, params)
 
     is_following = Hashtags.is_following_tag?(current_user, tag_name)
 
     conn
     |> put_status(:ok)
-    |> json(HashtagJSON.timeline(tag_name, entries, next_cursor, is_following))
+    |> json(
+      HashtagJSON.timeline(
+        normalized_tag,
+        entries,
+        next_cursor,
+        is_following,
+        %{has_more: has_more, post_count: post_count}
+      )
+    )
   end
 
   # Fallback catch-all guard pattern matching malformed empty clicks

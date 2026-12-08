@@ -48,12 +48,17 @@ defmodule KollectiveWeb.HashtagJSON do
   @doc """
   Formats hashtag discovery timeline payload.
   """
-  def timeline(tag_name, entries, next_cursor, following \\ false) do
+  def timeline(tag_name, entries, next_cursor, following \\ false, meta \\ %{}) do
+    has_more = Map.get(meta, :has_more, Map.get(meta, "has_more", false))
+    post_count = Map.get(meta, :post_count, Map.get(meta, "post_count", 0))
+
     %{
       status: "success",
-      tag: String.downcase(String.trim(tag_name)),
+      tag: String.downcase(String.trim(to_string(tag_name))),
       data: PostJSON.index(%{entries: entries}),
       next_cursor: next_cursor,
+      has_more: has_more,
+      post_count: post_count,
       following: following
     }
   end
