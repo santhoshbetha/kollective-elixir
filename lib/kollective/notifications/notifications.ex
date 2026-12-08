@@ -146,28 +146,16 @@ defmodule Kollective.Notifications.Notifications do
 
   @doc """
   Fetches paginated notification rows using optimized keyset cursor parameters.
+
+  Returns `%{notifications: [...], next_cursor: ulid | nil, has_more: boolean}`.
+  `next_cursor` is only emitted when another full page is guaranteed to exist,
+  so clients can terminate cleanly instead of re-requesting the same page.
   """
   def list_notifications(user_id, params \\ %{}, opts \\ []) do
-    cursor = params["cursor"] || params["max_id"]
-    limit = 20
-
-    base_query =
-      Notification
-      |> scope_notification_context(user_id, opts)
-      |> preload([:actor, :post, :event])
-      |> order_by([n], desc: n.id)
-      |> limit(^limit)
-
-    query =
-      if cursor && cursor != "", do: where(base_query, [n], n.id < ^cursor), else: base_query
-
-    notifications = Repo.all(query)
-    next_cursor = if List.last(notifications), do: List.last(notifications).id, else: nil
-
-    %{
-      notifications: notifications,
-      next_cursor: next_cursor
-    }
+    Notification
+    |> scope_notification_context(user_id, opts)
+    |> preload([:actor, :post, :event])
+    |> paginate_notifications(params)
   end
 
   def list_grouped_notifications(user_id) do
@@ -271,26 +259,100 @@ defmodule Kollective.Notifications.Notifications do
 
   @doc """
   Fetches an active chronological history stream of notifications for a user profile.
+
+  Uses strict keyset pagination on the time-ordered ULID primary key and a
+  `limit + 1` look-ahead so `has_more` / `next_cursor` are always truthful.
   """
   def list_user_notifications(user_id, params \\ %{}, opts \\ []) do
-    limit = Map.get(params, "limit", 20)
-    cursor = Map.get(params, "cursor")
+    Notification
+    |> scope_notification_context(user_id, opts)
+    |> preload([:actor])
+    |> paginate_notifications(params)
+  end
 
-    base_query =
-      Notification
-      |> scope_notification_context(user_id, opts)
-      |> preload([:actor])
+  @default_page_limit 20
+  @max_page_limit 50
+
+  # Strictly bounded keyset pagination shared by both list entry points.
+  # A `limit + 1` look-ahead makes `has_more` / `next_cursor` truthful, and a
+  # short/empty page always terminates the client's infinite scroll.
+  defp paginate_notifications(base_query, params) do
+    limit = normalize_page_limit(params)
+    cursor = normalize_cursor(params)
 
     query =
-      if cursor,
-        do: from(n in base_query, where: n.id < ^cursor),
-        else: base_query
+      if cursor do
+        from(n in base_query, where: n.id < ^cursor)
+      else
+        base_query
+      end
 
-    query
-    # Keyset sorting matching primary key index layouts
-    |> order_by([n], desc: n.id)
-    |> limit(^limit)
-    |> Repo.all()
+    rows =
+      query
+      |> order_by([n], desc: n.id)
+      |> limit(^(limit + 1))
+      |> Repo.all()
+
+    has_more = length(rows) > limit
+    notifications = Enum.take(rows, limit)
+
+    next_cursor =
+      if has_more do
+        case List.last(notifications) do
+          nil -> nil
+          notification -> notification.id
+        end
+      end
+
+    %{
+      notifications: notifications,
+      next_cursor: next_cursor,
+      has_more: has_more
+    }
+  end
+
+  defp normalize_page_limit(params) do
+    requested =
+      case Map.get(params, "limit") do
+        nil ->
+          @default_page_limit
+
+        "" ->
+          @default_page_limit
+
+        value when is_integer(value) ->
+          value
+
+        value when is_binary(value) ->
+          case Integer.parse(value) do
+            {parsed, _rest} -> parsed
+            :error -> @default_page_limit
+          end
+
+        _other ->
+          @default_page_limit
+      end
+
+    requested
+    |> max(1)
+    |> min(@max_page_limit)
+  end
+
+  # Accept the canonical `cursor` plus the legacy aliases older clients send.
+  defp normalize_cursor(params) do
+    raw =
+      Map.get(params, "cursor") ||
+        Map.get(params, "max_id") ||
+        Map.get(params, "before_id") ||
+        Map.get(params, "next_cursor")
+
+    with value when is_binary(value) <- raw,
+         trimmed when trimmed != "" <- String.trim(value),
+         {:ok, ulid} <- Ecto.ULID.cast(trimmed) do
+      ulid
+    else
+      _ -> nil
+    end
   end
 
   defp get_opt(opts, key) when is_list(opts), do: Keyword.get(opts, key)

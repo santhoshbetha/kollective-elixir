@@ -10,16 +10,18 @@ defmodule KollectiveWeb.NotificationController do
     user = conn.assigns.current_user
     opts = notification_opts(conn)
 
-    # Fetch alerts with look-ahead cursor support in exactly one database pass
-    alerts = Notifications.list_user_notifications(user.id, params, opts)
-    next_cursor = if alerts != [], do: List.last(alerts).id, else: nil
+    # Fetch alerts with a truthful look-ahead cursor. `next_cursor` stays nil
+    # once the user's history is exhausted so the client stops paginating.
+    %{notifications: alerts, next_cursor: next_cursor, has_more: has_more} =
+      Notifications.list_user_notifications(user.id, params, opts)
 
     conn
     |> put_status(:ok)
     |> json(%{
       status: "success",
       data: NotificationJSON.index(%{notifications: alerts}),
-      next_cursor: to_string(next_cursor)
+      next_cursor: next_cursor && to_string(next_cursor),
+      has_more: has_more
     })
   end
 

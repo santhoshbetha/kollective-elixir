@@ -48,31 +48,114 @@ defmodule KollectiveWeb.NotificationControllerTest do
       assert to_string(n2.id) in ids
     end
 
-    test "GET /api/v1/notifications cursor pagination works", %{conn: conn, user: user} do
+    test "GET /api/v1/notifications cursor pagination returns distinct pages and terminates", %{
+      conn: conn,
+      user: user
+    } do
+      n1 = insert(:notification, user: user, read: false)
+      n2 = insert(:notification, user: user, read: false)
+      n3 = insert(:notification, user: user, read: false)
+
+      all_ids = Enum.sort([to_string(n1.id), to_string(n2.id), to_string(n3.id)], :desc)
+
+      # Page 1: exactly `limit` rows, newest first, more rows remain.
+      page1 =
+        conn
+        |> get(~p"/api/v1/notifications", %{"limit" => "2"})
+        |> json_response(200)
+
+      assert page1["has_more"] == true
+      assert length(page1["data"]) == 2
+
+      page1_ids = Enum.map(page1["data"], & &1["id"])
+      assert page1_ids == Enum.take(all_ids, 2)
+      assert page1["next_cursor"] == List.last(page1_ids)
+
+      # Page 2: strictly below the cursor, no overlap with page 1.
+      page2 =
+        conn
+        |> get(~p"/api/v1/notifications", %{
+          "limit" => "2",
+          "cursor" => page1["next_cursor"]
+        })
+        |> json_response(200)
+
+      page2_ids = Enum.map(page2["data"], & &1["id"])
+
+      assert page2["has_more"] == false
+      assert page2["next_cursor"] == nil
+      assert page2_ids == Enum.take(all_ids, -1)
+      assert page1_ids ++ page2_ids == all_ids
+
+      # Page 3: the exhausted cursor returns an empty terminal page instead of
+      # replaying page 1 (the historical infinite-scroll bug).
+      page3 =
+        conn
+        |> get(~p"/api/v1/notifications", %{
+          "limit" => "2",
+          "cursor" => List.last(page2_ids)
+        })
+        |> json_response(200)
+
+      assert page3["data"] == []
+      assert page3["has_more"] == false
+      assert page3["next_cursor"] == nil
+    end
+
+    test "GET /api/v1/notifications accepts the legacy max_id cursor alias", %{
+      conn: conn,
+      user: user
+    } do
       n1 = insert(:notification, user: user, read: false)
       n2 = insert(:notification, user: user, read: false)
 
-      # List with limit 1
-      response1 =
+      all_ids = Enum.sort([to_string(n1.id), to_string(n2.id)], :desc)
+
+      page1 =
         conn
         |> get(~p"/api/v1/notifications", %{"limit" => "1"})
         |> json_response(200)
 
-      assert length(response1["data"]) == 1
-      # Keyset cursor pagination uses descending order (newest first)
-      # So n2 (created last) should be returned first
-      assert hd(response1["data"])["id"] == to_string(n2.id)
-      assert response1["next_cursor"] == to_string(n2.id)
+      assert [first_id] = Enum.map(page1["data"], & &1["id"])
+      assert first_id == Enum.at(all_ids, 0)
+      assert page1["next_cursor"] == first_id
+      assert page1["has_more"] == true
 
-      # Fetch subsequent page using cursor
-      response2 =
+      page2 =
         conn
-        |> get(~p"/api/v1/notifications", %{"limit" => "1", "cursor" => to_string(n2.id)})
+        |> get(~p"/api/v1/notifications", %{
+          "limit" => "1",
+          "max_id" => page1["next_cursor"]
+        })
         |> json_response(200)
 
-      assert length(response2["data"]) == 1
-      assert hd(response2["data"])["id"] == to_string(n1.id)
-      assert response2["next_cursor"] == to_string(n1.id)
+      assert Enum.map(page2["data"], & &1["id"]) == Enum.take(all_ids, -1)
+      assert page2["has_more"] == false
+      assert page2["next_cursor"] == nil
+    end
+
+    test "GET /api/v1/notifications clamps limit and handles invalid values", %{
+      conn: conn,
+      user: user
+    } do
+      _n1 = insert(:notification, user: user, read: false)
+
+      zero_page =
+        conn
+        |> get(~p"/api/v1/notifications", %{"limit" => "0"})
+        |> json_response(200)
+
+      assert length(zero_page["data"]) == 1
+      assert zero_page["has_more"] == false
+      assert zero_page["next_cursor"] == nil
+
+      invalid_page =
+        conn
+        |> get(~p"/api/v1/notifications", %{"limit" => "not-a-number"})
+        |> json_response(200)
+
+      assert length(invalid_page["data"]) == 1
+      assert invalid_page["has_more"] == false
     end
 
     test "GET /api/v1/notifications/unread_count returns unread count", %{conn: conn, user: user} do
