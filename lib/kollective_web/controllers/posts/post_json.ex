@@ -168,6 +168,7 @@ defmodule KollectiveWeb.PostJSON do
       author: serialize_author(Map.get(post, :author)),
       organization_id: (post.organization_id && to_string(post.organization_id)) || nil,
       organization: serialize_organization(Map.get(post, :organization)),
+      campaign: serialize_campaign(Map.get(post, :campaign)),
 
       # 📸 NEW & UPDATED INTERFACE BINDINGS
       # Now returns full, feature-rich object collections!
@@ -303,6 +304,17 @@ defmodule KollectiveWeb.PostJSON do
       }
     end)
   end
+
+  defp serialize_campaign(%Kollective.Events.Event{} = campaign) do
+    %{
+      id: to_string(campaign.id),
+      title: campaign.title,
+      scope: campaign.target_scope && to_string(campaign.target_scope),
+      supporters_count: campaign.participants_count || 0
+    }
+  end
+
+  defp serialize_campaign(_), do: nil
 
   defp serialize_mentions(nil), do: []
 

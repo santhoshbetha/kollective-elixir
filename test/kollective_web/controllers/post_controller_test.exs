@@ -269,6 +269,44 @@ defmodule KollectiveWeb.PostControllerTest do
       assert response["error"] || response["message"]
     end
 
+    test "POST /api/v1/posts persists an optional Organize campaign link", %{
+      conn: conn,
+      user: user
+    } do
+      campaign =
+        Kollective.Factory.insert(:event,
+          user: user,
+          category: "town_hall",
+          title: "Green Grid Assembly",
+          participants_count: 12
+        )
+
+      conn =
+        post(conn, ~p"/api/v1/posts", %{
+          "post" => %{
+            "content" => "Voice broadcast about the grid",
+            "text" => "Voice broadcast about the grid",
+            "category" => "voice",
+            "campaign_id" => to_string(campaign.id)
+          }
+        })
+
+      created = json_response(conn, 201)["data"]
+      assert created["category"] == "voice"
+
+      fetched =
+        conn
+        |> get(~p"/api/v1/posts/#{created["id"]}")
+        |> json_response(200)
+
+      serialized_campaign = fetched["data"]["campaign"]
+
+      assert serialized_campaign["id"] == to_string(campaign.id)
+      assert serialized_campaign["title"] == "Green Grid Assembly"
+      assert serialized_campaign["scope"] == "local"
+      assert serialized_campaign["supporters_count"] == 12
+    end
+
     test "POST /api/v1/posts/:id/reblog returns 422 when reblogging own post", %{
       conn: conn,
       user: user

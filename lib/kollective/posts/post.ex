@@ -213,6 +213,9 @@ defmodule Kollective.Posts.Post do
     field(:appeal_reason, :string)
     field(:appealed_at, :utc_datetime)
 
+    # Optional Organize campaign link for Voice posts.
+    belongs_to(:campaign, Kollective.Events.Event, foreign_key: :campaign_id)
+
     # Event Coordination logic for those "Voice" posts
     # Stores: %{meeting_time: "...", location_name: "...", lat: 0.0, lng: 0.0}
     field(:coordination_data, :map, default: %{})
@@ -280,7 +283,8 @@ defmodule Kollective.Posts.Post do
       :origin_county,
       :origin_district_l1,
       :origin_district_l2,
-      :origin_district_l3
+      :origin_district_l3,
+      :campaign_id
     ])
     |> validate_required([:content, :status, :target_scope, :category])
     |> validate_inclusion(:visibility, @visibilities)
@@ -301,6 +305,7 @@ defmodule Kollective.Posts.Post do
     |> foreign_key_constraint(:organization_id)
     |> foreign_key_constraint(:root_post_id)
     |> foreign_key_constraint(:in_reply_to_id)
+    |> foreign_key_constraint(:campaign_id)
     |> validate_length(:content, max: 2000)
     |> validate_immutable_author(post)
   end

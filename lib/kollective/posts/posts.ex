@@ -51,6 +51,7 @@ defmodule Kollective.Posts.Posts do
              :organization,
              :attachments,
              :hashtags,
+             :campaign,
              :reblog_of,
              poll: :options
            ])
@@ -67,7 +68,15 @@ defmodule Kollective.Posts.Posts do
   """
   def get_post!(id) do
     Post
-    |> preload([:author, :organization, :attachments, :hashtags, :reblog_of, poll: :options])
+    |> preload([
+      :author,
+      :organization,
+      :attachments,
+      :hashtags,
+      :campaign,
+      :reblog_of,
+      poll: :options
+    ])
     |> Repo.get!(id)
   end
 
@@ -131,7 +140,15 @@ defmodule Kollective.Posts.Posts do
     |> where([p], is_nil(p.deleted_at))
     |> order_by([p], asc: p.inserted_at)
     |> limit(50)
-    |> preload([:author, :organization, :attachments, :hashtags, :reblog_of, poll: :options])
+    |> preload([
+      :author,
+      :organization,
+      :attachments,
+      :hashtags,
+      :campaign,
+      :reblog_of,
+      poll: :options
+    ])
     |> Repo.all()
   end
 
@@ -1394,7 +1411,7 @@ defmodule Kollective.Posts.Posts do
         desc: p.id
       )
       |> limit(^limit)
-      |> preload([:author, :organization, reblog_of: :attachments])
+      |> preload([:author, :organization, :campaign, reblog_of: :attachments])
       |> Repo.all()
 
     # 5. Process Batch Virtual Hydration Loop (Prevents N+1 database queries entirely)
@@ -1689,6 +1706,7 @@ defmodule Kollective.Posts.Posts do
       # Preload core dependencies using clean base constraints
       |> preload([
         :author,
+        :campaign,
         reblog_of: ^base_post_query(),
         hashtags: [],
         attachments: [],
@@ -1702,8 +1720,8 @@ defmodule Kollective.Posts.Posts do
     # 🔄 FIX: Only fetch and compile regex mute filters if a user is logged in
     mute_regex =
       if current_user do
-        active_filters = Kollective.Posts.UserFilter.list_active_filters(current_user)
-        Kollective.Posts.UserFilter.compile_regex_pattern(active_filters)
+        active_filters = UserFilter.list_active_filters(current_user)
+        UserFilter.compile_regex_pattern(active_filters)
       else
         nil
       end
@@ -1792,6 +1810,7 @@ defmodule Kollective.Posts.Posts do
       |> preload([
         :author,
         :organization,
+        :campaign,
         reblog_of: ^base_post_query(),
         hashtags: [],
         attachments: [],
@@ -4336,14 +4355,14 @@ defmodule Kollective.Posts.Posts do
         |> apply_cursor_pagination(cursor)
         |> order_by([p], desc: p.id)
         |> limit(^(limit + 1))
-        |> preload([:author, :attachments, hashtags: [], poll: :options])
+        |> preload([:author, :attachments, :campaign, hashtags: [], poll: :options])
         |> Repo.all()
 
       has_more = length(raw_posts) > limit
       page_posts = Enum.take(raw_posts, limit)
 
-      active_filters = Kollective.Posts.UserFilter.list_active_filters(user)
-      mute_regex = Kollective.Posts.UserFilter.compile_regex_pattern(active_filters)
+      active_filters = UserFilter.list_active_filters(user)
+      mute_regex = UserFilter.compile_regex_pattern(active_filters)
 
       filtered_posts =
         if mute_regex do
