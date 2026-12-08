@@ -3,6 +3,7 @@ defmodule KollectiveWeb.OrganizationController do
 
   alias Kollective.Repo
   alias Kollective.Accounts.Accounts
+  alias Kollective.Accounts.Organizations
   alias KollectiveWeb.OrganizationJSON
 
   # GET /api/v1/organizations/search
@@ -19,6 +20,51 @@ defmodule KollectiveWeb.OrganizationController do
     conn
     |> put_status(:ok)
     |> json(OrganizationJSON.search(organizations, current_user))
+  end
+
+  # POST /api/v1/organizations
+  # Creates an organization owned by the authenticated personal account.
+  def create_organization(conn, params) do
+    user =
+      conn.assigns.current_user ||
+        (conn.assigns[:current_scope] && conn.assigns.current_scope.user)
+
+    attrs = Map.get(params, "organization", params)
+
+    if is_nil(user) do
+      conn
+      |> put_status(:unauthorized)
+      |> json(%{error: "Authentication required."})
+    else
+      case Organizations.create_organization(user, attrs) do
+        {:ok, organization, membership} ->
+          conn
+          |> put_status(:created)
+          |> json(%{
+            status: "success",
+            message: "Organization created successfully.",
+            data: %{
+              organization: KollectiveWeb.AccountJSON.show(%{user: organization, for: user}),
+              membership: %{role: membership.role, status: membership.status}
+            }
+          })
+
+        {:error, :invalid_organization_name} ->
+          conn
+          |> put_status(:unprocessable_entity)
+          |> json(%{error: "Organization name and handle are required."})
+
+        {:error, %Ecto.Changeset{} = changeset} ->
+          conn
+          |> put_status(:unprocessable_entity)
+          |> json(KollectiveWeb.ChangesetJSON.error(%{changeset: changeset}))
+
+        {:error, _reason} ->
+          conn
+          |> put_status(:unprocessable_entity)
+          |> json(%{error: "Unable to create organization."})
+      end
+    end
   end
 
   # POST /api/v1/organizations/:org_id/join
@@ -57,16 +103,33 @@ defmodule KollectiveWeb.OrganizationController do
   end
 
   # POST /api/v1/org-admin/organizations/:org_id/invite
-  def invite_contributor(conn, %{"email" => email, "role" => role} = params) do
+  def invite_contributor(conn, %{"role" => role} = params) do
     org_id = conn.assigns[:current_org_id] || params["org_id"]
+    identifier = params["email"] || params["handle"] || params["identifier"]
 
-    with {:ok, membership} <- Accounts.create_invite(org_id, email, role) do
+    with true <- is_binary(identifier) and String.trim(identifier) != "",
+         {:ok, membership} <- Accounts.create_invite(org_id, identifier, role) do
       membership = Repo.preload(membership, :user)
 
       conn
       |> put_status(:ok)
-      |> json(OrganizationJSON.invite_success("Invitation sent successfully.", membership, email))
+      |> json(
+        OrganizationJSON.invite_success("Invitation sent successfully.", membership, identifier)
+      )
     else
+      false ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "validation_error", message: "An email or @handle is required."})
+
+      {:error, :user_not_found} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{
+          error: "validation_error",
+          message: "No Kollective account matches that email or handle."
+        })
+
       {:error, :user_already_invited} ->
         conn
         |> put_status(:unprocessable_entity)
@@ -93,14 +156,6 @@ defmodule KollectiveWeb.OrganizationController do
         |> json(%{
           error: "validation_error",
           message: "You are not authorized to perform this action."
-        })
-
-      {:error, :user_not_found} ->
-        conn
-        |> put_status(:not_found)
-        |> json(%{
-          error: "validation_error",
-          message: "No account found with email address: #{email}"
         })
 
       {:error, changeset} ->

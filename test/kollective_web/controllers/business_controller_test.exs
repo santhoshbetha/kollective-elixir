@@ -109,6 +109,10 @@ defmodule KollectiveWeb.BusinessControllerTest do
         "employees" => "1-5",
         "hours" => "8:00 AM - 4:00 PM",
         "image" => "https://images.unsplash.com/photo-solidarity.jpg",
+        "images" => [
+          "https://cdn.example.com/gallery_a.jpg",
+          "https://cdn.example.com/gallery_b.jpg"
+        ],
         "services" => ["Worker-Owned", "Unionized Shop", "Solar Powered", "Local Sourcing"]
       }
 
@@ -120,8 +124,12 @@ defmodule KollectiveWeb.BusinessControllerTest do
       assert response["status"] == "success"
       assert response["data"]["name"] == "Eastside Solidarity Bakery & Farm"
       assert response["data"]["legal_structure"] == "Cooperative"
+      assert response["data"]["category"] == "sustainable_energy"
+      assert response["data"]["employees"] == "1-5"
       assert response["data"]["hours"] == "8:00 AM - 4:00 PM"
       assert "Worker-Owned" in response["data"]["services"]
+      assert "https://cdn.example.com/gallery_a.jpg" in response["data"]["images"]
+      assert "https://cdn.example.com/gallery_a.jpg" in response["data"]["gallery"]
     end
 
     test "returns 422 with validation errors when parameters are invalid", %{conn: conn} do
@@ -457,6 +465,29 @@ defmodule KollectiveWeb.BusinessControllerTest do
       assert response["status"] == "error"
       assert response["message"] =~ "not found"
     end
+
+    test "POST /api/v1/business_proposals/:id/endorse toggles community support", %{
+      conn: conn,
+      proposal: proposal
+    } do
+      response =
+        conn
+        |> post(~p"/api/v1/business_proposals/#{proposal.id}/endorse")
+        |> json_response(200)
+
+      assert response["status"] == "success"
+      assert response["endorsed"] == true
+      assert response["upvotes_count"] == 1
+      assert response["endorsement_threshold"] == 25
+
+      toggled =
+        conn
+        |> post(~p"/api/v1/business_proposals/#{proposal.id}/endorse")
+        |> json_response(200)
+
+      assert toggled["endorsed"] == false
+      assert toggled["upvotes_count"] == 0
+    end
   end
 
   describe "update business (PUT /api/v1/businesses/:id)" do
@@ -621,10 +652,11 @@ defmodule KollectiveWeb.BusinessControllerTest do
   end
 
   describe "regression: business location defaulting and discovery" do
-    test "business creation sets location from creator user coordinates when coordinates are omitted", %{
-      conn: conn,
-      user: user
-    } do
+    test "business creation sets location from creator user coordinates when coordinates are omitted",
+         %{
+           conn: conn,
+           user: user
+         } do
       user =
         user
         |> Ecto.Changeset.change(%{location: "POINT(-97.7431 30.2672)"})
@@ -681,7 +713,10 @@ defmodule KollectiveWeb.BusinessControllerTest do
     test "GET /api/v1/businesses/media/presign returns presigned ticket", %{conn: conn} do
       response =
         conn
-        |> get(~p"/api/v1/businesses/media/presign", %{"filename" => "storefront.jpg", "content_type" => "image/jpeg"})
+        |> get(~p"/api/v1/businesses/media/presign", %{
+          "filename" => "storefront.jpg",
+          "content_type" => "image/jpeg"
+        })
         |> json_response(200)
 
       assert response["status"] == "success"
@@ -691,7 +726,10 @@ defmodule KollectiveWeb.BusinessControllerTest do
       assert String.ends_with?(response["final_asset_url"], ".jpg")
     end
 
-    test "POST /api/v1/businesses/:id/images adds a gallery image to business", %{conn: conn, business: business} do
+    test "POST /api/v1/businesses/:id/images adds a gallery image to business", %{
+      conn: conn,
+      business: business
+    } do
       image_url = "https://cdn.example.com/gallery_1.jpg"
 
       response =
@@ -710,17 +748,24 @@ defmodule KollectiveWeb.BusinessControllerTest do
 
       response =
         conn
-        |> post(~p"/api/v1/businesses/#{other_business.id}/images", %{"image_url" => "https://cdn.example.com/hack.jpg"})
+        |> post(~p"/api/v1/businesses/#{other_business.id}/images", %{
+          "image_url" => "https://cdn.example.com/hack.jpg"
+        })
         |> json_response(403)
 
       assert response["error"] =~ "not the registered operator"
     end
 
-    test "DELETE /api/v1/businesses/:id/images removes a gallery image from business", %{conn: conn, business: business} do
+    test "DELETE /api/v1/businesses/:id/images removes a gallery image from business", %{
+      conn: conn,
+      business: business
+    } do
       image_url = "https://cdn.example.com/gallery_to_remove.jpg"
 
       # First add it
-      conn |> post(~p"/api/v1/businesses/#{business.id}/images", %{"image_url" => image_url}) |> json_response(200)
+      conn
+      |> post(~p"/api/v1/businesses/#{business.id}/images", %{"image_url" => image_url})
+      |> json_response(200)
 
       # Now delete it
       response =
@@ -732,7 +777,10 @@ defmodule KollectiveWeb.BusinessControllerTest do
       refute image_url in response["data"]["images"]
     end
 
-    test "PATCH /api/v1/businesses/:id updates business details and gallery images", %{conn: conn, business: business} do
+    test "PATCH /api/v1/businesses/:id updates business details and gallery images", %{
+      conn: conn,
+      business: business
+    } do
       patch_params = %{
         "business" => %{
           "name" => "Austin Co-op Renamed",
@@ -756,7 +804,10 @@ defmodule KollectiveWeb.BusinessControllerTest do
       assert response["data"]["user_id"] == to_string(business.user_id)
     end
 
-    test "PATCH /api/v1/business_proposals/:id updates proposal details and image", %{conn: conn, user: user} do
+    test "PATCH /api/v1/business_proposals/:id updates proposal details and image", %{
+      conn: conn,
+      user: user
+    } do
       proposal = insert(:business_proposal, user: user)
 
       patch_params = %{
@@ -791,7 +842,9 @@ defmodule KollectiveWeb.BusinessControllerTest do
 
       response =
         conn
-        |> patch(~p"/api/v1/business_proposals/#{proposal.id}", %{"proposal" => %{"title" => "Hacked Proposal"}})
+        |> patch(~p"/api/v1/business_proposals/#{proposal.id}", %{
+          "proposal" => %{"title" => "Hacked Proposal"}
+        })
         |> json_response(403)
 
       assert response["status"] == "error"
@@ -801,7 +854,10 @@ defmodule KollectiveWeb.BusinessControllerTest do
     test "GET /api/v1/business_proposals/media/presign returns presigned ticket", %{conn: conn} do
       response =
         conn
-        |> get(~p"/api/v1/business_proposals/media/presign", %{"filename" => "proposal_banner.png", "content_type" => "image/png"})
+        |> get(~p"/api/v1/business_proposals/media/presign", %{
+          "filename" => "proposal_banner.png",
+          "content_type" => "image/png"
+        })
         |> json_response(200)
 
       assert response["status"] == "success"

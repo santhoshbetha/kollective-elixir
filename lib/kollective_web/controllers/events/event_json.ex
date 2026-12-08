@@ -40,6 +40,12 @@ defmodule KollectiveWeb.EventJSON do
       time: format_event_time(event.start_time, event.end_time),
       timezone: event.timezone,
       status: event.event_status,
+      metadata: event.metadata || %{},
+      campaign_id: Map.get(event.metadata || %{}, "campaign_id"),
+      issue_category: Map.get(event.metadata || %{}, "issue_category"),
+      supporter_goal: Map.get(event.metadata || %{}, "supporter_goal"),
+      target_scope: scope_key(event.target_scope),
+      scope: scope_label(event.target_scope),
 
       # Visuals
       image: banner,
@@ -64,7 +70,11 @@ defmodule KollectiveWeb.EventJSON do
       longitude: event.longitude,
       origin_state: event.origin_state,
       state: event.origin_state,
+      city: city_name(event.origin_city),
+      city_name: city_name(event.origin_city),
       street: event.street,
+      organization_id: event.organization_id,
+      host_type: if(event.organization_id, do: "organization", else: "individual"),
       location: %{
         name: event.location_name,
         city: city_name(event.origin_city),
@@ -95,6 +105,15 @@ defmodule KollectiveWeb.EventJSON do
   defp format_label("hybrid"), do: "Hybrid"
   defp format_label(other) when is_binary(other), do: other
   defp format_label(_), do: "In-Person"
+
+  defp scope_key(scope) when scope in [:state, "state"], do: "state"
+  defp scope_key(scope) when scope in [:country, "country"], do: "national"
+  defp scope_key(scope) when scope in [:world, "world"], do: "national"
+  defp scope_key(_), do: "local"
+
+  defp scope_label(scope) when scope in [:state, "state"], do: "State"
+  defp scope_label(scope) when scope in [:country, "country", :world, "world"], do: "National"
+  defp scope_label(_), do: "Local"
 
   defp format_event_date(%DateTime{} = dt) do
     Calendar.strftime(dt, "%b %-d, %Y")
@@ -218,10 +237,18 @@ defmodule KollectiveWeb.EventJSON do
   def action_item(item) do
     type_str =
       case item.category do
-        "protest" -> "Protest"
-        "town_hall" -> "Town Hall"
-        "rally" -> "Rally"
-        "meeting" -> "Meeting"
+        "protest" ->
+          "Protest"
+
+        "town_hall" ->
+          "Town Hall"
+
+        "rally" ->
+          "Rally"
+
+        "meeting" ->
+          "Meeting"
+
         other when is_binary(other) ->
           other
           |> String.replace("_", " ")
@@ -229,7 +256,8 @@ defmodule KollectiveWeb.EventJSON do
           |> Enum.map(&String.capitalize/1)
           |> Enum.join(" ")
 
-        _ -> "Action"
+        _ ->
+          "Action"
       end
 
     formatted_time =
@@ -263,15 +291,29 @@ defmodule KollectiveWeb.EventJSON do
       case item.target_scope do
         s when s in [:local, "local"] -> "Local"
         s when s in [:state, "state"] -> "State"
-        s when s in [:world, "world", :country, "country"] -> "Country"
+        s when s in [:world, "world", :country, "country"] -> "National"
         _ -> "Local"
       end
+
+    meta = item.metadata || %{}
 
     %{
       id: to_string(item.id),
       title: item.title,
       name: item.title,
       description: item.description,
+      demand: Map.get(meta, "demand"),
+      issue_category: Map.get(meta, "issue_category"),
+      issueCategory: Map.get(meta, "issue_category"),
+      supporter_goal: Map.get(meta, "supporter_goal") || 100,
+      supporterGoal: Map.get(meta, "supporter_goal") || 100,
+      supporters_count:
+        Map.get(item, :supporters_count) || Map.get(item, :participants_count) || 0,
+      interested_count: Map.get(item, :interested_count) || 0,
+      civic_discussion: Map.get(meta, "civic_discussion", true),
+      target_official: Map.get(meta, "target_official"),
+      campaign_id: Map.get(meta, "campaign_id"),
+      metadata: meta,
       category: item.category,
       type: type_str,
       time: formatted_time,
@@ -290,13 +332,61 @@ defmodule KollectiveWeb.EventJSON do
           do: Calendar.strftime(item.start_time, "%Y-%m-%dT%H:%M:%SZ"),
           else: nil
         ),
+      inserted_at:
+        (item.inserted_at &&
+           Calendar.strftime(item.inserted_at, "%Y-%m-%dT%H:%M:%SZ")) || nil,
       participants_count: item.participants_count,
       attendeesCount: item.participants_count,
       is_official: not is_nil(item.organization_id),
       initiator: (Ecto.assoc_loaded?(item.user) && item.user && item.user.username) || nil,
       organizer: organizer_name,
+      author: action_actor(item),
+      organization: action_organization(item),
       user_rsvp_status: Map.get(item, :join_state) || nil,
       rsvp: Map.get(item, :join_state) || "None"
+    }
+  end
+
+  defp action_actor(item) do
+    cond do
+      Ecto.assoc_loaded?(item.organization) && item.organization ->
+        actor_map(item.organization, "organization")
+
+      Ecto.assoc_loaded?(item.user) && item.user ->
+        actor_map(item.user, to_string(Map.get(item.user, :type) || :citizen))
+
+      true ->
+        nil
+    end
+  end
+
+  defp action_organization(item) do
+    if Ecto.assoc_loaded?(item.organization) && item.organization do
+      actor_map(item.organization, "organization")
+    else
+      nil
+    end
+  end
+
+  defp actor_map(actor, type) do
+    avatar = Map.get(actor, :avatar_url) || "/default-avatar.jpg"
+
+    %{
+      id: to_string(Map.get(actor, :id)),
+      name: Map.get(actor, :display_name) || Map.get(actor, :name) || Map.get(actor, :username),
+      username: Map.get(actor, :username),
+      handle: "@#{Map.get(actor, :username)}",
+      avatar: avatar,
+      avatar_url: avatar,
+      type: type,
+      badge_type: Map.get(actor, :badge_type),
+      city_name: Map.get(actor, :city_name),
+      state: Map.get(actor, :state),
+      district_l1_id: Map.get(actor, :district_l1_id),
+      district_l2_id: Map.get(actor, :district_l2_id),
+      district_l3_id: Map.get(actor, :district_l3_id),
+      professional_credentials: Map.get(actor, :professional_credentials),
+      verified_title: Map.get(actor, :verified_title)
     }
   end
 

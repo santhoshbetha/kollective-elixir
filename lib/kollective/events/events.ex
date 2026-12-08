@@ -178,7 +178,10 @@ defmodule Kollective.Events.Events do
         # Strip custom parameter overrides; strictly force values to lock onto their physical home base
         changeset
         |> Ecto.Changeset.put_change(:origin_country, user.country || "US")
-        |> Ecto.Changeset.put_change(:origin_state, user.state || Map.get(attrs, "origin_state") || Map.get(attrs, :origin_state))
+        |> Ecto.Changeset.put_change(
+          :origin_state,
+          user.state || Map.get(attrs, "origin_state") || Map.get(attrs, :origin_state)
+        )
         # Standard city relation foreign key matching your schema
         |> Ecto.Changeset.put_change(:origin_city_id, user.city_id)
         |> Ecto.Changeset.put_change(:origin_district_l1, user.district_l1_id)
@@ -1244,7 +1247,10 @@ defmodule Kollective.Events.Events do
 
             is_nil(existing_rsvp) ->
               %EventParticipant{user_id: user.id, event_id: event.id, status: final_status}
-              |> Repo.insert!()
+              |> Repo.insert(
+                on_conflict: :nothing,
+                conflict_target: [:event_id, :user_id]
+              )
 
               String.to_atom(final_status)
 
@@ -1895,10 +1901,56 @@ defmodule Kollective.Events.Events do
   end
 
   @doc """
+  Restricts an events query to the user's multi-constituency local footprint:
+  any assigned federal/state districts OR the user's city.
+  US users normally have Congressional + State Senate + State House districts;
+  Indian users have MP + MLA constituencies.
+  """
+  def filter_events_by_local_jurisdictions(query, %User{} = user) do
+    conditions = []
+
+    conditions =
+      if user.city_id,
+        do: [dynamic([e], e.origin_city_id == ^user.city_id) | conditions],
+        else: conditions
+
+    conditions =
+      if user.district_l1_id,
+        do: [dynamic([e], e.origin_district_l1 == ^user.district_l1_id) | conditions],
+        else: conditions
+
+    conditions =
+      if user.district_l2_id,
+        do: [dynamic([e], e.origin_district_l2 == ^user.district_l2_id) | conditions],
+        else: conditions
+
+    conditions =
+      if user.district_l3_id,
+        do: [dynamic([e], e.origin_district_l3 == ^user.district_l3_id) | conditions],
+        else: conditions
+
+    if conditions == [] do
+      from(e in query, where: false)
+    else
+      or_conditions =
+        Enum.reduce(conditions, fn cond_expr, acc -> dynamic([e], ^cond_expr or ^acc) end)
+
+      from(e in query, where: ^or_conditions)
+    end
+  end
+
+  def filter_events_by_local_jurisdictions(query, _user), do: query
+
+  @doc """
   Filters published events by selected date string, distance radius in miles, or state.
   """
   def list_events_filtered(user, params \\ %{}) do
     query = list_visible_events_query(user)
+
+    query =
+      if params["scope"] == "local",
+        do: filter_events_by_local_jurisdictions(query, user),
+        else: query
 
     parse_float = fn
       val when is_number(val) ->
@@ -1906,7 +1958,9 @@ defmodule Kollective.Events.Events do
 
       val when is_binary(val) ->
         case Float.parse(val) do
-          {num, _} -> num
+          {num, _} ->
+            num
+
           :error ->
             case Integer.parse(val) do
               {num, _} -> num * 1.0
@@ -1976,7 +2030,20 @@ defmodule Kollective.Events.Events do
           from(e in query,
             where: e.latitude >= ^min_lat and e.latitude <= ^max_lat,
             where: e.longitude >= ^min_lng and e.longitude <= ^max_lng,
-            order_by: [asc: fragment("(? - ?) * (? - ?) + (? - ?) * (? - ?)", e.latitude, ^lat, e.latitude, ^lat, e.longitude, ^lng, e.longitude, ^lng)]
+            order_by: [
+              asc:
+                fragment(
+                  "(? - ?) * (? - ?) + (? - ?) * (? - ?)",
+                  e.latitude,
+                  ^lat,
+                  e.latitude,
+                  ^lat,
+                  e.longitude,
+                  ^lng,
+                  e.longitude,
+                  ^lng
+                )
+            ]
           )
         else
           query
@@ -2396,6 +2463,9 @@ defmodule Kollective.Events.Events do
             where: e.origin_state == ^user.state and e.origin_country == ^user.country
           )
 
+        "world" ->
+          from(e in query, where: e.target_scope == :world)
+
         "local" ->
           # Grassroots Local Scope: Fall back to shared structural political districts,
           # municipal city boundaries, OR a precise 60-mile physical radius sweep
@@ -2423,6 +2493,17 @@ defmodule Kollective.Events.Events do
                 dynamic(
                   [e],
                   e.origin_district_l2 == ^user.district_l2_id and e.origin_state == ^user.state
+                )
+                | conditions
+              ],
+              else: conditions
+
+          conditions =
+            if user.district_l3_id && user.state,
+              do: [
+                dynamic(
+                  [e],
+                  e.origin_district_l3 == ^user.district_l3_id and e.origin_state == ^user.state
                 )
                 | conditions
               ],

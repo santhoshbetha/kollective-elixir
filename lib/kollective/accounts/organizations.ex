@@ -128,10 +128,118 @@ defmodule Kollective.Accounts.Organizations do
   end
 
   @doc """
-  Finds a user by email and creates a pending membership (invitation) for an organization.
+  Creates a new organization account plus an active owner membership for the
+  initiating personal user. Organization accounts cannot sign in directly; the
+  owner's personal session is used to publish under the organization identity.
   """
-  def create_invite(org_id, email, role) do
-    case Repo.get_by(User, email: email) do
+  def create_organization(%User{} = owner, attrs \\ %{}) do
+    display_name =
+      attrs["display_name"] || attrs["name"] || attrs["organization_name"] ||
+        ""
+        |> to_string()
+        |> String.trim()
+
+    username =
+      attrs["username"] || attrs["handle"] ||
+        display_name
+        |> to_string()
+        |> String.trim()
+        |> String.trim_leading("@")
+        |> String.downcase()
+        |> String.replace(~r/[^a-z0-9_]+/u, "_")
+        |> String.trim("_")
+        |> String.slice(0, 20)
+
+    org_type =
+      (attrs["org_type"] || attrs["organization_type"] || "civic_activist_group")
+      |> to_string()
+      |> String.downcase()
+
+    mission = attrs["mission"] || attrs["bio"] || ""
+    city_name = attrs["city_name"] || attrs["city"] || owner.city_name
+    state = attrs["state"] || owner.state
+    country = attrs["country"] || owner.country || "US"
+    website = attrs["website"] || attrs["official_website"]
+
+    email =
+      attrs["email"] ||
+        "org-#{username}-#{System.unique_integer([:positive])}@organizations.kollective.local"
+
+    password = :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)
+
+    if display_name == "" or username == "" do
+      {:error, :invalid_organization_name}
+    else
+      Multi.new()
+      |> Multi.insert(:organization, fn _ ->
+        %User{}
+        |> User.registration_changeset(
+          %{
+            "username" => username,
+            "display_name" => display_name,
+            "email" => email,
+            "password" => password,
+            "type" => :organization,
+            "country" => country,
+            "representative_name" => owner.display_name || owner.username
+          },
+          hash_password: true
+        )
+        |> Ecto.Changeset.put_change(:type, :organization)
+      end)
+      |> Multi.update(:profiled_organization, fn %{organization: org} ->
+        Ecto.Changeset.change(org,
+          bio: String.trim(to_string(mission)),
+          city_name: city_name,
+          state: state,
+          country: country,
+          badge_type: badge_for_org_type(org_type),
+          official_website: website,
+          metadata:
+            Map.merge(org.metadata || %{}, %{
+              "org_type" => org_type,
+              "mission" => mission,
+              "created_by" => to_string(owner.id)
+            })
+        )
+      end)
+      |> Multi.insert(:membership, fn %{organization: org} ->
+        %OrganizationMembership{}
+        |> OrganizationMembership.changeset(%{
+          user_id: owner.id,
+          organization_id: org.id,
+          role: :owner,
+          status: :active
+        })
+      end)
+      |> Repo.transaction()
+      |> case do
+        {:ok, %{profiled_organization: org, membership: membership}} -> {:ok, org, membership}
+        {:error, _step, reason, _changes} -> {:error, reason}
+      end
+    end
+  end
+
+  defp badge_for_org_type(type) do
+    case type do
+      "news_organization" -> "journalist"
+      "scholarly_institute" -> "scholar"
+      _ -> "organization"
+    end
+  end
+
+  @doc """
+  Finds a user by email or @handle and creates a pending membership (invitation).
+  """
+  def create_invite(org_id, identifier, role) do
+    normalized = identifier |> to_string() |> String.trim()
+    username = String.trim_leading(normalized, "@")
+
+    user =
+      Repo.get_by(User, email: normalized) ||
+        Repo.get_by(User, username: username)
+
+    case user do
       nil ->
         {:error, :user_not_found}
 

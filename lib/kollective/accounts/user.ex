@@ -727,6 +727,8 @@ defmodule Kollective.Accounts.User do
       :alias_name,
       :bio,
       :location,
+      :city_name,
+      :badge_type,
       :avatar_url,
       :cover_image_url,
       :show_age,

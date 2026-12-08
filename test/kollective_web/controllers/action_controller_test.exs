@@ -118,9 +118,10 @@ defmodule KollectiveWeb.ActionControllerTest do
       assert response["data"]["category"] == "protest"
     end
 
-    test "POST /api/v1/actions allows creating an online action without physical venue or address", %{
-      conn: conn
-    } do
+    test "POST /api/v1/actions allows creating an online action without physical venue or address",
+         %{
+           conn: conn
+         } do
       params = %{
         "action" => %{
           "title" => "Digital Privacy Coalition Strategy Call",
@@ -146,9 +147,10 @@ defmodule KollectiveWeb.ActionControllerTest do
       assert response["data"]["address"] == nil
     end
 
-    test "POST /api/v1/actions fails validation when creating an in-person action without venue or address", %{
-      conn: conn
-    } do
+    test "POST /api/v1/actions fails validation when creating an in-person action without venue or address",
+         %{
+           conn: conn
+         } do
       params = %{
         "action" => %{
           "title" => "Direct Action In-Person Gathering",
@@ -167,14 +169,16 @@ defmodule KollectiveWeb.ActionControllerTest do
         |> json_response(422)
 
       assert Map.has_key?(response, "errors")
+
       assert Map.has_key?(response["errors"], "location_name") or
                Map.has_key?(response["errors"], "street")
     end
 
-    test "GET /api/v1/actions filters by 60-mile radius PostGIS boundary for local vs state vs country", %{
-      conn: conn,
-      user: user
-    } do
+    test "GET /api/v1/actions filters by 60-mile radius PostGIS boundary for local vs state vs country",
+         %{
+           conn: conn,
+           user: user
+         } do
       # Set user location in Austin, TX
       user =
         user
@@ -353,10 +357,95 @@ defmodule KollectiveWeb.ActionControllerTest do
       assert resp_remove["rsvp"] == "None"
     end
 
-    test "POST /api/v1/actions/:id/rsvp blocks organization non-admins with 403 and permits admins", %{
-      conn: _conn,
-      user: user
+    test "POST /api/v1/actions persists and serializes issue campaign metadata", %{
+      conn: conn
     } do
+      params = %{
+        "action" => %{
+          "title" => "Restore Eastside Bus Funding",
+          "description" =>
+            "The Eastside bus line was cut in the last budget. Riders deserve reliable transit.",
+          "category" => "protest",
+          "participation_format" => "in_person",
+          "join_mode" => "free",
+          "location_name" => "City Hall Plaza",
+          "street" => "301 W 2nd St",
+          "target_scope" => "local",
+          "start_time" =>
+            DateTime.utc_now() |> DateTime.add(7200, :second) |> DateTime.to_iso8601(),
+          "issue_category" => "Infrastructure & Transit",
+          "supporter_goal" => 500,
+          "demand" => "Restore FY27 funding for the Eastside bus line.",
+          "target_official" => "City Council Transportation Committee",
+          "civic_discussion" => true,
+          "metadata" => %{
+            "issue_category" => "Infrastructure & Transit",
+            "supporter_goal" => 500,
+            "demand" => "Restore FY27 funding for the Eastside bus line.",
+            "target_official" => "City Council Transportation Committee",
+            "civic_discussion" => true
+          }
+        }
+      }
+
+      response =
+        conn
+        |> post(~p"/api/v1/actions", params)
+        |> json_response(201)
+
+      data = response["data"]
+      assert data["issue_category"] == "Infrastructure & Transit"
+      assert data["supporter_goal"] == 500
+      assert data["demand"] == "Restore FY27 funding for the Eastside bus line."
+      assert data["target_official"] == "City Council Transportation Committee"
+      assert data["civic_discussion"] == true
+      assert data["metadata"]["campaign_id"] == nil
+    end
+
+    test "POST /api/v1/actions/:id/rsvp tolerates repeated supporter joins without duplicate rows",
+         %{
+           conn: conn,
+           user: user
+         } do
+      action =
+        insert(:event,
+          user: user,
+          category: "rally",
+          target_scope: :local,
+          timezone: "UTC",
+          event_status: "published",
+          title: "Idempotent Support Rally",
+          start_time: DateTime.utc_now()
+        )
+
+      statuses =
+        for _ <- 1..3 do
+          response =
+            conn
+            |> post(~p"/api/v1/actions/#{action.id}/rsvp", %{"status" => "Attending"})
+            |> json_response(200)
+
+          assert response["status"] == "success"
+          response["rsvp"]
+        end
+
+      # Toggling the same status removes it, then re-joining succeeds again.
+      assert statuses == ["Attending", "None", "Attending"]
+
+      participant =
+        Kollective.Repo.get_by(Kollective.Events.Participant,
+          event_id: action.id,
+          user_id: user.id
+        )
+
+      assert participant.status == "accepted"
+    end
+
+    test "POST /api/v1/actions/:id/rsvp blocks organization non-admins with 403 and permits admins",
+         %{
+           conn: _conn,
+           user: user
+         } do
       action =
         insert(:event,
           user: user,
@@ -367,10 +456,15 @@ defmodule KollectiveWeb.ActionControllerTest do
           start_time: DateTime.utc_now()
         )
 
-      org = insert(:user, type: :organization, username: "clean_org_#{System.unique_integer([:positive])}")
+      org =
+        insert(:user,
+          type: :organization,
+          username: "clean_org_#{System.unique_integer([:positive])}"
+        )
 
       # 1. Non-admin member (contributor)
       non_admin = insert(:user, username: "non_admin_#{System.unique_integer([:positive])}")
+
       {:ok, _membership} =
         Kollective.Repo.insert(%Kollective.Accounts.OrganizationMembership{
           user_id: non_admin.id,
@@ -379,7 +473,8 @@ defmodule KollectiveWeb.ActionControllerTest do
           status: :approved
         })
 
-      non_admin_token = Kollective.Accounts.Accounts.generate_organization_session_token(non_admin, org.id)
+      non_admin_token =
+        Kollective.Accounts.Accounts.generate_organization_session_token(non_admin, org.id)
 
       resp_non_admin =
         build_conn()
@@ -415,4 +510,3 @@ defmodule KollectiveWeb.ActionControllerTest do
     end
   end
 end
-

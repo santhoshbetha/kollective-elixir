@@ -21,6 +21,11 @@ defmodule KollectiveWeb.EventController do
     # 1. Build base visibility query scope matching user authorization context
     base_query = Events.list_visible_events_query(user)
 
+    base_query =
+      if params["scope"] == "local",
+        do: Events.filter_events_by_local_jurisdictions(base_query, user),
+        else: base_query
+
     # 2. Dynamically apply cursor filtering and page sizing constraints
     paginated_query =
       base_query
@@ -205,6 +210,11 @@ defmodule KollectiveWeb.EventController do
     user = conn.assigns.current_user
     ip = guest_ip(conn)
 
+    # HOST AUTHORIZATION: Individual vs organization posting identity.
+    # Only allow organization_id when the user has an active membership; otherwise
+    # silently fall back to the individual host instead of trusting client input.
+    event_params = authorize_event_host(event_params, user)
+
     # 1. EVALUATE CONTENT: Single-pass text scanning through the unified moderation matrix
     # Returns: {:error, :forbidden_content, msg}, {:ok, :published}, or {:ok, :pending}
     case Moderation.determine_status(user, event_params) do
@@ -294,6 +304,26 @@ defmodule KollectiveWeb.EventController do
   end
 
   # --- Structural Output Response & Log Helpers ---
+  defp authorize_event_host(event_params, user) do
+    requested_org =
+      event_params["organization_id"] || event_params[:organization_id]
+
+    cond do
+      requested_org in [nil, "", "personal", "individual"] ->
+        event_params
+        |> Map.put("organization_id", nil)
+
+      true ->
+        case Accounts.get_active_membership(user.id, requested_org) do
+          %{organization: org} when not is_nil(org) ->
+            Map.put(event_params, "organization_id", org.id)
+
+          _ ->
+            Map.put(event_params, "organization_id", nil)
+        end
+    end
+  end
+
   defp black_hole_response(conn) do
     # Fake success payload response mimicking a valid creation footprint
     conn

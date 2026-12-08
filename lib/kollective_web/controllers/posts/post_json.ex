@@ -74,7 +74,8 @@ defmodule KollectiveWeb.PostJSON do
             static_url: Map.get(att, :static_url) || att.url,
             blurhash: Map.get(att, :blurhash) || "",
             description: Map.get(att, :description) || "",
-            imageMeta: Map.get(att, :description) || post.text || "Timeline attachment asset node",
+            imageMeta:
+              Map.get(att, :description) || post.text || "Timeline attachment asset node",
             focal_x: fx,
             focal_y: fy,
             meta: %{focus: %{x: fx, y: fy}}
@@ -249,7 +250,16 @@ defmodule KollectiveWeb.PostJSON do
       avatar: avatar,
       avatar_url: avatar,
       type: type,
-      verified: Map.get(author, :is_verified) || Map.get(author, :verified) || false
+      badge_type: Map.get(author, :badge_type),
+      is_verified: Map.get(author, :is_verified) || Map.get(author, :verified) || false,
+      verified: Map.get(author, :is_verified) || Map.get(author, :verified) || false,
+      city_name: Map.get(author, :city_name),
+      state: Map.get(author, :state),
+      district_l1_id: Map.get(author, :district_l1_id),
+      district_l2_id: Map.get(author, :district_l2_id),
+      district_l3_id: Map.get(author, :district_l3_id),
+      professional_credentials: Map.get(author, :professional_credentials),
+      verified_title: Map.get(author, :verified_title)
     }
   end
 

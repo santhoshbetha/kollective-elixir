@@ -29,7 +29,16 @@ defmodule KollectiveWeb.TeamJSON do
       id: to_string(user.id),
       name: Map.get(user, :display_name) || Map.get(user, :name),
       username: user.username,
-      avatar_url: Map.get(user, :avatar_url, nil)
+      avatar_url: Map.get(user, :avatar_url, nil),
+      type: to_string(Map.get(user, :type) || :citizen),
+      badge_type: Map.get(user, :badge_type),
+      city_name: Map.get(user, :city_name),
+      state: Map.get(user, :state),
+      district_l1_id: Map.get(user, :district_l1_id),
+      district_l2_id: Map.get(user, :district_l2_id),
+      district_l3_id: Map.get(user, :district_l3_id),
+      professional_credentials: Map.get(user, :professional_credentials),
+      verified_title: Map.get(user, :verified_title)
     }
   end
 end

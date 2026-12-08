@@ -17,7 +17,8 @@ defmodule KollectiveWeb.SearchController do
   @search_limit 40
 
   # 🛡️ Human Gate Firewall: Blocks scrapers and automated API abuse
-  plug KollectiveWeb.Plugs.RateLimiter, [name: :search] when action in [:search, :account_search, :global_search]
+  plug KollectiveWeb.Plugs.RateLimiter,
+       [name: :search] when action in [:search, :account_search, :global_search]
 
   @doc """
   Unified Comprehensive Search Entryway.
@@ -69,6 +70,48 @@ defmodule KollectiveWeb.SearchController do
 
       conn |> put_status(:ok) |> json(result)
     end
+  end
+
+  # GET /api/v1/discovery/people?role=scholars&state=TX&city=Austin&q=@alice
+  def people(conn, params) do
+    user = conn.assigns[:current_user]
+
+    state =
+      params["state"] ||
+        if(params["near_me"] in ["true", true, "1"], do: user && user.state, else: nil)
+
+    city =
+      params["city"] ||
+        if(params["scope"] == "city", do: user && user.city_name, else: nil)
+
+    options =
+      params
+      |> Map.put("state", state)
+      |> Map.put("city", city)
+
+    options =
+      if params["scope"] == "local" && user do
+        Map.merge(options, %{
+          "district_l1" => user.district_l1_id,
+          "district_l2" => user.district_l2_id,
+          "district_l3" => user.district_l3_id,
+          "local_city_id" => user.city_id,
+          "local_city_name" => user.city_name,
+          "local_state" => user.state
+        })
+      else
+        options
+      end
+
+    accounts = UserSearch.discover(options)
+
+    conn
+    |> put_status(:ok)
+    |> json(%{
+      status: "success",
+      scope: %{state: state, city: city},
+      accounts: AccountJSON.index(%{users: accounts, for: user})
+    })
   end
 
   # GET /api/v1/search/accounts?q=alice

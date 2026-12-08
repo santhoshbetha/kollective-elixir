@@ -158,7 +158,8 @@ defmodule Kollective.Notifications.Notifications do
       |> order_by([n], desc: n.id)
       |> limit(^limit)
 
-    query = if cursor && cursor != "", do: where(base_query, [n], n.id < ^cursor), else: base_query
+    query =
+      if cursor && cursor != "", do: where(base_query, [n], n.id < ^cursor), else: base_query
 
     notifications = Repo.all(query)
     next_cursor = if List.last(notifications), do: List.last(notifications).id, else: nil
@@ -217,6 +218,19 @@ defmodule Kollective.Notifications.Notifications do
 
     Notification
     |> where([n], n.read == false)
+    |> scope_notification_context(user_id, opts)
+    |> Repo.update_all(set: [read: true, updated_at: now])
+  end
+
+  @doc """
+  Marks a single notification as read for the current user/account context.
+  Returns `{count, nil}` so the controller can stay consistent with bulk reads.
+  """
+  def mark_as_read(user_id, notification_id, opts \\ []) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    Notification
+    |> where([n], n.id == ^notification_id and n.read == false)
     |> scope_notification_context(user_id, opts)
     |> Repo.update_all(set: [read: true, updated_at: now])
   end
@@ -280,7 +294,10 @@ defmodule Kollective.Notifications.Notifications do
   end
 
   defp get_opt(opts, key) when is_list(opts), do: Keyword.get(opts, key)
-  defp get_opt(opts, key) when is_map(opts), do: Map.get(opts, key) || Map.get(opts, to_string(key))
+
+  defp get_opt(opts, key) when is_map(opts),
+    do: Map.get(opts, key) || Map.get(opts, to_string(key))
+
   defp get_opt(_opts, _key), do: nil
 
   defp scope_notification_context(query, user_id, opts) do
@@ -289,7 +306,10 @@ defmodule Kollective.Notifications.Notifications do
         from(n in query, where: n.user_id == ^user_id and is_nil(n.organization_id))
 
       org_id ->
-        from(n in query, where: n.organization_id == ^org_id or (n.user_id == ^org_id and is_nil(n.organization_id)))
+        from(n in query,
+          where:
+            n.organization_id == ^org_id or (n.user_id == ^org_id and is_nil(n.organization_id))
+        )
     end
   end
 

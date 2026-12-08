@@ -40,6 +40,9 @@ defmodule KollectiveWeb.NotificationJSONTest do
       assert data.actor.avatar_url == "https://example.com/bob.jpg"
       assert data.target.id == "01HXYZPOST000000000000"
       assert data.target.type == "Post"
+      assert data.target_url == "/post/01HXYZPOST000000000000"
+      assert data.target.url == "/post/01HXYZPOST000000000000"
+      assert data.actor.type == "citizen"
     end
 
     test "data/1 handles missing actor and empty metadata gracefully", %{

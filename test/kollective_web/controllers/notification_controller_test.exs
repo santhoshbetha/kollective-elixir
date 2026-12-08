@@ -90,6 +90,28 @@ defmodule KollectiveWeb.NotificationControllerTest do
       assert response["count"] == 2
     end
 
+    test "POST /api/v1/notifications/:id/mark_as_read marks one notification as read", %{
+      conn: conn,
+      user: user
+    } do
+      target = insert(:notification, user: user, read: false)
+      untouched = insert(:notification, user: user, read: false)
+
+      response =
+        conn
+        |> post("/api/v1/notifications/#{target.id}/mark_as_read")
+        |> json_response(200)
+
+      assert response["status"] == "success"
+      assert response["marked"] == true
+      assert response["id"] == to_string(target.id)
+
+      assert Kollective.Repo.get(Kollective.Notifications.Notification, target.id).read == true
+
+      assert Kollective.Repo.get(Kollective.Notifications.Notification, untouched.id).read ==
+               false
+    end
+
     test "POST /api/v1/notifications/mark_as_read marks all unread as read", %{
       conn: conn,
       user: user

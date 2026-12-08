@@ -184,6 +184,48 @@ defmodule KollectiveWeb.SettingsController do
     end
   end
 
+  @doc """
+  POST /api/v1/settings/deactivate_account
+  Soft-deactivates the account (reversible) after verifying the password.
+  """
+  def deactivate_account(conn, params) do
+    user = conn.assigns[:current_user] || conn.assigns[:user]
+    password = params["password"] || get_in(params, ["user", "password"])
+
+    cond do
+      is_nil(user) ->
+        conn
+        |> put_status(:unauthorized)
+        |> json(%{error: "Authentication required."})
+
+      is_nil(password) or password == "" ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Password is required to deactivate account."})
+
+      not User.valid_password?(user, password) ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Incorrect password."})
+
+      true ->
+        case user |> Ecto.Changeset.change(is_active: false) |> Repo.update() do
+          {:ok, _user} ->
+            conn
+            |> put_status(:ok)
+            |> json(%{
+              status: "success",
+              message: "Account deactivated. You can reactivate by signing in again."
+            })
+
+          {:error, _changeset} ->
+            conn
+            |> put_status(:unprocessable_entity)
+            |> json(%{error: "Failed to deactivate account."})
+        end
+    end
+  end
+
   def edit(conn, _params) do
     user = conn.assigns[:current_user] || conn.assigns[:user]
     render(conn, :edit, user: user)
@@ -303,11 +345,24 @@ defmodule KollectiveWeb.SettingsController do
       true ->
         theme = params["theme"]
         locale = params["locale"] || params["language"]
+        notifications = params["notifications"] || params["notification_preferences"]
+        privacy = params["privacy"] || params["privacy_preferences"]
 
         current_settings = user.settings || %{}
 
         updated_settings =
-          if theme, do: Map.put(current_settings, "theme", theme), else: current_settings
+          current_settings
+          |> then(fn settings ->
+            if theme, do: Map.put(settings, "theme", theme), else: settings
+          end)
+          |> then(fn settings ->
+            if is_map(notifications),
+              do: Map.put(settings, "notifications", notifications),
+              else: settings
+          end)
+          |> then(fn settings ->
+            if is_map(privacy), do: Map.put(settings, "privacy", privacy), else: settings
+          end)
 
         changes = %{settings: updated_settings}
         changes = if locale, do: Map.put(changes, :locale, locale), else: changes

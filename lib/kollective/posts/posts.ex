@@ -46,7 +46,14 @@ defmodule Kollective.Posts.Posts do
     with {:ok, valid_id} <- Ecto.ULID.cast(id),
          %Post{} = post <-
            Post
-           |> preload([:author, :organization, :attachments, :hashtags, :reblog_of, poll: :options])
+           |> preload([
+             :author,
+             :organization,
+             :attachments,
+             :hashtags,
+             :reblog_of,
+             poll: :options
+           ])
            |> Repo.get(valid_id) do
       {:ok, post}
     else
@@ -681,11 +688,23 @@ defmodule Kollective.Posts.Posts do
       now = DateTime.utc_now() |> DateTime.truncate(:second)
 
       parse_f = fn
-        nil -> nil
-        v when is_float(v) -> v
-        v when is_integer(v) -> v * 1.0
-        v when is_binary(v) -> (case Float.parse(String.trim(v)) do {f, _} -> f; _ -> nil end)
-        _ -> nil
+        nil ->
+          nil
+
+        v when is_float(v) ->
+          v
+
+        v when is_integer(v) ->
+          v * 1.0
+
+        v when is_binary(v) ->
+          case Float.parse(String.trim(v)) do
+            {f, _} -> f
+            _ -> nil
+          end
+
+        _ ->
+          nil
       end
 
       root_fx = parse_f.(attrs["focal_x"] || attrs[:focal_x])
@@ -717,6 +736,7 @@ defmodule Kollective.Posts.Posts do
         att_id = att_item["id"] || att_item[:id]
         fx = parse_f.(att_item["focal_x"] || att_item[:focal_x])
         fy = parse_f.(att_item["focal_y"] || att_item[:focal_y])
+
         desc =
           att_item["description"] || att_item["alt"] || att_item[:description] || att_item[:alt]
 
@@ -725,9 +745,12 @@ defmodule Kollective.Posts.Posts do
           m_set = if fx, do: Keyword.put(m_set, :focal_x, fx), else: m_set
           m_set = if fy, do: Keyword.put(m_set, :focal_y, fy), else: m_set
           m_set = if desc && desc != "", do: Keyword.put(m_set, :description, desc), else: m_set
+
           if m_set != [] do
             repo.update_all(
-              from(a in PostAttachment, where: a.id == ^to_string(att_id) and a.user_id == ^user.id),
+              from(a in PostAttachment,
+                where: a.id == ^to_string(att_id) and a.user_id == ^user.id
+              ),
               set: m_set
             )
           end
@@ -736,7 +759,10 @@ defmodule Kollective.Posts.Posts do
 
       # 2. Extract any images passed as URLs or maps
       raw_images =
-        (if uploaded_images != [], do: uploaded_images, else: attrs["images"] || attrs[:images] || [])
+        if(uploaded_images != [],
+          do: uploaded_images,
+          else: attrs["images"] || attrs[:images] || []
+        )
         |> List.wrap()
 
       image_alts =
@@ -814,6 +840,7 @@ defmodule Kollective.Posts.Posts do
         Enum.with_index(media_ids)
         |> Enum.each(fn {m_id, idx} ->
           alt_val = Enum.at(image_alts, idx)
+
           if alt_val && alt_val != "" do
             repo.update_all(
               from(a in PostAttachment, where: a.id == ^m_id and a.user_id == ^user.id),
@@ -911,7 +938,8 @@ defmodule Kollective.Posts.Posts do
         # Step 6:
         # Hydrate associations to pass safely into your unified serialization view components
         # Ensure relationships and newly bound polls preload cleanly for the view layer
-        hydrated_post = Repo.preload(final_post, [:author, :organization, :attachments, :poll, poll: :options])
+        hydrated_post =
+          Repo.preload(final_post, [:author, :organization, :attachments, :poll, poll: :options])
 
         # ─── UNIVERSAL REAL-TIME BROADCAST MATRIX ───
         # Only stream if the content successfully bypasses standard moderation queues
@@ -948,7 +976,11 @@ defmodule Kollective.Posts.Posts do
 
   defp crawl_and_populate_link_preview(post_id, url) do
     try do
-      case Req.get(url, headers: [{"user-agent", "KollectiveBot/1.0"}], retry: false, receive_timeout: 5000) do
+      case Req.get(url,
+             headers: [{"user-agent", "KollectiveBot/1.0"}],
+             retry: false,
+             receive_timeout: 5000
+           ) do
         {:ok, %Req.Response{status: 200, body: html_body}} when is_binary(html_body) ->
           case Floki.parse_document(html_body) do
             {:ok, document} ->
@@ -957,7 +989,8 @@ defmodule Kollective.Posts.Posts do
                   "Link Overview"
 
               description =
-                extract_og_tag(document, "og:description") || extract_meta_description(document) || ""
+                extract_og_tag(document, "og:description") || extract_meta_description(document) ||
+                  ""
 
               preview_image = extract_og_tag(document, "og:image") || ""
 
@@ -1101,7 +1134,8 @@ defmodule Kollective.Posts.Posts do
     actor_id = post.organization_id || post.user_id
 
     Enum.each(verified_mentions, fn recipient ->
-      if recipient.id != post.user_id && recipient.id != actor_id && recipient.id != parent_author_id do
+      if recipient.id != post.user_id && recipient.id != actor_id &&
+           recipient.id != parent_author_id do
         {:ok, notification} =
           Notifications.notify(
             recipient.id,
@@ -1609,6 +1643,11 @@ defmodule Kollective.Posts.Posts do
         params["category"] ||
           if(to_string(params["tab"]) in ["Voices", "voices", "voice"], do: "voice", else: nil)
       )
+      # Curated civic authorship (Scholars & Press tab)
+      |> filter_by_author_role(
+        params["author_role"] ||
+          if(to_string(params["tab"]) == "scholars_press", do: "scholars_press", else: nil)
+      )
       # JSONB GIN mention arrays
       |> filter_by_mentions(current_user_id, params["filter"])
       # Poll filter (if requested via /polls/stream or has_poll param)
@@ -1850,7 +1889,9 @@ defmodule Kollective.Posts.Posts do
     normalized_country =
       if country, do: String.downcase(String.trim(to_string(country))), else: nil
 
-    scope = (params["scope"] || params["tab"]) && String.downcase(String.trim(to_string(params["scope"] || params["tab"])))
+    scope =
+      (params["scope"] || params["tab"]) &&
+        String.downcase(String.trim(to_string(params["scope"] || params["tab"])))
 
     case scope do
       s when s in ["local", "state"] ->
@@ -1955,7 +1996,8 @@ defmodule Kollective.Posts.Posts do
 
         if state && state != "" do
           from(p in base_country_query,
-            where: p.target_scope == :country or is_nil(p.origin_state) or p.origin_state != ^state
+            where:
+              p.target_scope == :country or is_nil(p.origin_state) or p.origin_state != ^state
           )
         else
           base_country_query
@@ -1974,7 +2016,8 @@ defmodule Kollective.Posts.Posts do
       (not is_nil(user.district_l3_id) and user.district_l3_id != "") or
       (not is_nil(user.county) and user.county != "" and not is_nil(user.state) and
          user.state != "") or
-      (not is_nil(user.city_id) and user.city_id != "")
+      (not is_nil(user.city_id) and user.city_id != "") or
+      (not is_nil(user.city_name) and user.city_name != "")
   end
 
   defp dynamic_local_condition(user) do
@@ -2020,7 +2063,19 @@ defmodule Kollective.Posts.Posts do
         do: dynamic([p], not is_nil(p.origin_city_id) and p.origin_city_id == ^user.city_id),
         else: false
 
-    dynamic([p], ^cond1 or ^cond2 or ^cond3 or ^cond4 or ^cond5)
+    # Explicit city + state match: keeps Local anchored to the user's city inside
+    # their state even when a post carries a city id without a matching district.
+    cond6 =
+      if user.city_id && user.city_id != "" && user.state && user.state != "",
+        do:
+          dynamic(
+            [p],
+            not is_nil(p.origin_city_id) and p.origin_city_id == ^user.city_id and
+              p.origin_state == ^user.state
+          ),
+        else: false
+
+    dynamic([p], ^cond1 or ^cond2 or ^cond3 or ^cond4 or ^cond5 or ^cond6)
   end
 
   defp apply_bidirectional_block_masks(query, nil), do: query
@@ -2107,6 +2162,25 @@ defmodule Kollective.Posts.Posts do
       query
     end
   end
+
+  # ─── Curated Authorship Filter ──────────────────────────────────────────
+  # "Scholars & Press" surfaces verified academics, independent journalists,
+  # and official organization/newsroom posts without leaking into other tabs.
+  defp filter_by_author_role(query, role) when role in ["scholars_press", "scholars", "press"] do
+    from(p in query,
+      join: a in assoc(p, :author),
+      where: not is_nil(p.organization_id) or a.type in [:scholar, :journalist]
+    )
+  end
+
+  defp filter_by_author_role(query, "activists") do
+    from(p in query,
+      join: a in assoc(p, :author),
+      where: a.type == :activist
+    )
+  end
+
+  defp filter_by_author_role(query, _), do: query
 
   defp filter_by_category(query, cat) when is_binary(cat) do
     case String.downcase(String.trim(cat)) do
@@ -2546,7 +2620,8 @@ defmodule Kollective.Posts.Posts do
         |> Repo.one()
       else
         from(p in Post,
-          where: p.user_id == ^user_id and p.reblog_of_id == ^post_id and is_nil(p.organization_id)
+          where:
+            p.user_id == ^user_id and p.reblog_of_id == ^post_id and is_nil(p.organization_id)
         )
         |> Repo.one()
       end
@@ -2639,7 +2714,9 @@ defmodule Kollective.Posts.Posts do
     _reblog_author = Repo.get!(User, reblog.user_id)
 
     target_recipient_id = original_post.organization_id || original_post.user_id
-    reblog_actor_id = (Map.has_key?(reblog, :organization_id) && reblog.organization_id) || reblog.user_id
+
+    reblog_actor_id =
+      (Map.has_key?(reblog, :organization_id) && reblog.organization_id) || reblog.user_id
 
     # Avoid notifying yourself if you somehow boost your own post
     if target_recipient_id && target_recipient_id != reblog_actor_id do
@@ -2857,15 +2934,20 @@ defmodule Kollective.Posts.Posts do
       hidden_ids = fetch_hidden_user_ids(current_user_id)
 
       pattern = "%#{query_string}%"
+
       limit =
         case params["limit"] do
-          l when is_integer(l) and l > 0 -> min(l, 50)
+          l when is_integer(l) and l > 0 ->
+            min(l, 50)
+
           l when is_binary(l) ->
             case Integer.parse(l) do
               {val, _} when val > 0 -> min(val, 50)
               _ -> 20
             end
-          _ -> 20
+
+          _ ->
+            20
         end
 
       # 3. Build Unified Hybrid Query Execution Block
@@ -2925,6 +3007,7 @@ defmodule Kollective.Posts.Posts do
 
           last_item ->
             ts = last_item.post.published_at || last_item.post.inserted_at
+
             if ts do
               ts_iso = DateTime.to_iso8601(ts)
               "#{ts_iso},#{last_item.post.id}"

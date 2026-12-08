@@ -114,6 +114,7 @@ defmodule Kollective.Events.Event do
     |> cast(attrs, [
       :post_id,
       :created_by,
+      :organization_id,
       # Form Input: "Action Title"
       :title,
       # Form Input: "Core Objective"

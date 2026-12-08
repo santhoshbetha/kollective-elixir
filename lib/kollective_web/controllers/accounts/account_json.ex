@@ -111,8 +111,11 @@ defmodule KollectiveWeb.AccountJSON do
       location: user.location,
       state: user.state,
       country: user.country,
+      city_name: user.city_name,
       state_updated_at: user.state_updated_at,
       type: to_string(user.type || :citizen),
+      badge_type: user.badge_type || "ClassicBlue",
+      professional_credentials: user.professional_credentials,
       representative_name: user.representative_name,
 
       # ─── 2. SOCIAL METADATA ───
@@ -129,7 +132,6 @@ defmodule KollectiveWeb.AccountJSON do
       is_verified: user.is_verified || false,
       verified_title: user.verified_title,
       official_website: user.official_website,
-      badge_type: user.badge_type || "ClassicBlue",
 
       # ─── 4. PRIVACY SETTINGS ───
       privacy_settings: %{
@@ -279,6 +281,15 @@ defmodule KollectiveWeb.AccountJSON do
       is_moderator: user.is_moderator || false,
       is_discoverable: user.is_discoverable || true,
       type: to_string(user.type || :citizen),
+      badge_type: user.badge_type || "ClassicBlue",
+      professional_credentials: Map.get(user, :professional_credentials),
+      verified_title: Map.get(user, :verified_title),
+      city_name: Map.get(user, :city_name),
+      state: Map.get(user, :state),
+      country: Map.get(user, :country),
+      district_l1_id: Map.get(user, :district_l1_id),
+      district_l2_id: Map.get(user, :district_l2_id),
+      district_l3_id: Map.get(user, :district_l3_id),
       representative_name: user.representative_name,
 
       # Dynamic relationship attachment layer mapping heart/follow badge indicators

@@ -1,5 +1,16 @@
 import Config
 
+# Pluggable role-verification adapter. Default is human admin review; future
+# ORCID/Press-API/KYC adapters can be selected with VERIFICATION_PROVIDER.
+verification_provider =
+  case System.get_env("VERIFICATION_PROVIDER") do
+    "admin_review" -> Kollective.Verification.AdminReviewProvider
+    nil -> Kollective.Verification.AdminReviewProvider
+    _ -> Kollective.Verification.AdminReviewProvider
+  end
+
+config :kollective, :verification_provider, verification_provider
+
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration

@@ -219,6 +219,7 @@ defmodule KollectiveWeb.Router do
 
     post("/settings/change_email", SettingsController, :change_email)
     post("/settings/change_password", SettingsController, :change_password)
+    post("/settings/deactivate_account", SettingsController, :deactivate_account)
     post("/settings/preferences", SettingsController, :update_preferences)
     put("/settings/preferences", SettingsController, :update_preferences)
     delete("/settings/delete_account", SettingsController, :delete_account)
@@ -228,6 +229,7 @@ defmodule KollectiveWeb.Router do
     pipe_through([:api, :api_authenticated])
 
     # Public Search and Request Pipelines
+    post("/organizations", OrganizationController, :create_organization)
     post("/organizations/:org_id/join", OrganizationController, :join_request)
 
     # Internal Corporate Governance Panels
@@ -720,6 +722,8 @@ defmodule KollectiveWeb.Router do
     post("/businesses/:id/images", BusinessController, :add_image)
     delete("/businesses/:id/images", BusinessController, :delete_image)
     get("/business_proposals/:id", BusinessController, :show_proposal)
+    post("/business_proposals/:id/endorse", BusinessController, :endorse_proposal)
+    get("/business_proposals/:id/media/presign", BusinessController, :presign_media)
     put("/businesses/:id", BusinessController, :update)
     patch("/businesses/:id", BusinessController, :update)
     delete("/businesses/:id", BusinessController, :delete_business)
@@ -747,6 +751,9 @@ defmodule KollectiveWeb.Router do
     # React URL: /api/v1/search?q=austin
     # React Tab Override URL: /api/v1/search?q=austin&type=events
     get("/search", SearchController, :search)
+
+    # GET /api/v1/discovery/people -> Constituency people directory (auto-load)
+    get("/discovery/people", SearchController, :people)
 
     # GET /api/v1/search/accounts?q=superman -> Returns targeted account search results
     # 2. Targeted Accounts Dropdown Picker Autocomplete
@@ -778,6 +785,21 @@ defmodule KollectiveWeb.Router do
 
     post("/scholar-verify", ScholarController, :verify_orcid)
     post("/journalist-verify", JournalistController, :verify_portfolio)
+
+    # Role verification applications (pending admin review by default)
+    get(
+      "/verifications/role-applications",
+      Verification.RoleApplicationController,
+      :index
+    )
+
+    post(
+      "/verifications/role-applications",
+      Verification.RoleApplicationController,
+      :create
+    )
+
+    post("/verifications/citizen", Verification.RoleApplicationController, :citizen)
   end
 
   scope "/api/v1/admin", KollectiveWeb.Admin do
@@ -799,6 +821,10 @@ defmodule KollectiveWeb.Router do
     # Emergency Kill Switch Actions
     post("/security/lockdown/enable", SecurityController, :enable_lockdown)
     post("/security/lockdown/disable", SecurityController, :disable_lockdown)
+
+    # Role verification review desk
+    get("/role-verifications", RoleVerificationController, :index)
+    post("/role-verifications/:id/decide", RoleVerificationController, :decide)
   end
 
   scope "/api/v1", KollectiveWeb do
@@ -863,6 +889,7 @@ defmodule KollectiveWeb.Router do
     get("/notifications", NotificationController, :index)
     get("/notifications/unread_count", NotificationController, :unread_count)
     post("/notifications/mark_as_read", NotificationController, :mark_as_read)
+    post("/notifications/:id/mark_as_read", NotificationController, :mark_as_read_one)
   end
 
   scope "/api/v1", KollectiveWeb do

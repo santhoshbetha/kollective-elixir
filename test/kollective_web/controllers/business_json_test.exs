@@ -143,6 +143,7 @@ defmodule KollectiveWeb.BusinessJSONTest do
         | metadata:
             Map.merge(proposal.metadata, %{
               "implementation_strategy" => "Decentralized distribution nodes.",
+              "community_need" => "Residents currently travel 40 miles for fresh produce.",
               "looking_for_text" => "Cooperative farm partners, licensed electrician",
               "looking_for" => ["Cooperative farm partners", "licensed electrician"],
               "project_milestones" => "Q1 Node Setup, Q2 Launch",
@@ -153,6 +154,7 @@ defmodule KollectiveWeb.BusinessJSONTest do
       data = BusinessJSON.data(enriched)
 
       assert data.implementation_strategy == "Decentralized distribution nodes."
+      assert data.community_need == "Residents currently travel 40 miles for fresh produce."
       assert data.project_milestones == "Q1 Node Setup, Q2 Launch"
       assert data.cooperative_model == "Equal equity share model."
       assert data.looking_for_text == "Cooperative farm partners, licensed electrician"
@@ -165,6 +167,7 @@ defmodule KollectiveWeb.BusinessJSONTest do
         | metadata:
             Map.merge(proposal.metadata, %{
               "implementation_strategy" => "Deploy three nodes.",
+              "community_need" => "Neighbors lack a shared tool library.",
               "project_milestones" => "Q1 Setup",
               "cooperative_model" => "One member, one vote.",
               "looking_for_text" => "Electrician"
@@ -174,6 +177,7 @@ defmodule KollectiveWeb.BusinessJSONTest do
       prop = BusinessJSON.proposal_data(enriched)
 
       assert prop.implementation_strategy == "Deploy three nodes."
+      assert prop.community_need == "Neighbors lack a shared tool library."
       assert prop.project_milestones == "Q1 Setup"
       assert prop.cooperative_model == "One member, one vote."
       assert prop.looking_for_text == "Electrician"
@@ -196,6 +200,7 @@ defmodule KollectiveWeb.BusinessJSONTest do
         "description" => "A shared tool library.",
         "category" => "Technology",
         "implementation_strategy" => "  Decentralized distribution nodes.  ",
+        "community_need" => "Residents travel 40 miles for fresh produce.",
         "looking_for" => "Cooperative farm partners, licensed electrician",
         "project_milestones" => "Q1 Node Setup, Q2 Launch",
         "cooperative_model" => "Equal equity share model."
@@ -204,6 +209,7 @@ defmodule KollectiveWeb.BusinessJSONTest do
       meta = attrs |> Business.normalize_proposal_attrs() |> Map.get("metadata")
 
       assert meta["implementation_strategy"] == "Decentralized distribution nodes."
+      assert meta["community_need"] == "Residents travel 40 miles for fresh produce."
       assert meta["project_milestones"] == "Q1 Node Setup, Q2 Launch"
       assert meta["cooperative_model"] == "Equal equity share model."
       assert meta["looking_for_text"] == "Cooperative farm partners, licensed electrician"
@@ -216,6 +222,7 @@ defmodule KollectiveWeb.BusinessJSONTest do
         "title" => "Tool Library",
         "description" => "A shared tool library.",
         "implementation_strategy" => "   ",
+        "community_need" => "  ",
         "project_milestones" => "",
         "cooperative_model" => nil,
         "looking_for" => ""
@@ -224,6 +231,7 @@ defmodule KollectiveWeb.BusinessJSONTest do
       meta = attrs |> Business.normalize_proposal_attrs() |> Map.get("metadata")
 
       refute Map.has_key?(meta, "implementation_strategy")
+      refute Map.has_key?(meta, "community_need")
       refute Map.has_key?(meta, "project_milestones")
       refute Map.has_key?(meta, "cooperative_model")
       refute Map.has_key?(meta, "looking_for_text")

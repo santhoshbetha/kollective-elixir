@@ -101,6 +101,11 @@ defmodule Kollective.Businesses.Business do
     field(:upvotes_count, :integer, default: 0)
     field(:comments_count, :integer, default: 0)
 
+    # Transient UI flags: attached by the controller from the active viewer's
+    # endorsement records so directory cards can render honest 1-click state.
+    field(:endorsed_by_me, :boolean, virtual: true, default: false)
+    field(:endorsement_threshold, :integer, virtual: true, default: 25)
+
     belongs_to(:user, Kollective.Accounts.User, foreign_key: :user_id)
     has_many(:upvotes, Kollective.Businesses.Upvote, foreign_key: :business_id)
     has_many(:comments, Kollective.Businesses.Comment, foreign_key: :business_id)
@@ -273,7 +278,10 @@ defmodule Kollective.Businesses.Business do
       |> normalize_proposal_attrs()
       |> then(fn map ->
         cat = Map.get(map, "category") || business.category || "other"
-        sub = Map.get(map, "sub_category") || business.sub_category || default_subcategory_for(cat)
+
+        sub =
+          Map.get(map, "sub_category") || business.sub_category || default_subcategory_for(cat)
+
         map
         |> Map.put_new("category", cat)
         |> Map.put_new("sub_category", sub)
@@ -320,15 +328,21 @@ defmodule Kollective.Businesses.Business do
 
     current_metadata = get_field(changeset, :metadata) || %{}
 
-    img = attrs["profile_image_url"] || attrs[:profile_image_url] || attrs["image"] || attrs[:image]
+    img =
+      attrs["profile_image_url"] || attrs[:profile_image_url] || attrs["image"] || attrs[:image]
+
     tags = attrs["tags"] || attrs[:tags] || attrs["looking_for"] || attrs[:looking_for]
 
     updated_metadata =
       current_metadata
       |> Map.put("funding_data", funding_data)
       |> then(fn meta ->
-        meta = if img, do: Map.put(meta, "image", img) |> Map.put("profile_image_url", img), else: meta
-        if tags && is_list(tags), do: Map.put(meta, "tags", tags) |> Map.put("looking_for", tags), else: meta
+        meta =
+          if img, do: Map.put(meta, "image", img) |> Map.put("profile_image_url", img), else: meta
+
+        if tags && is_list(tags),
+          do: Map.put(meta, "tags", tags) |> Map.put("looking_for", tags),
+          else: meta
       end)
 
     put_change(changeset, :metadata, updated_metadata)
@@ -410,7 +424,7 @@ defmodule Kollective.Businesses.Business do
   # Strategic proposal metadata strings collected by the proposal composer.
   # They are persisted inside the JSONB `metadata` column (no dedicated columns),
   # so every new strategic field must be listed here to survive the changeset cast.
-  @proposal_strategy_fields ~w(implementation_strategy looking_for project_milestones cooperative_model)
+  @proposal_strategy_fields ~w(implementation_strategy looking_for project_milestones cooperative_model community_need)
 
   @doc """
   Returns the whitelisted strategic proposal metadata field names.
@@ -420,11 +434,18 @@ defmodule Kollective.Businesses.Business do
   defp normalize_proposal_metadata(attrs) do
     meta = attrs["metadata"] || attrs[:metadata] || %{}
 
-    img = attrs["profile_image_url"] || attrs[:profile_image_url] || attrs["image"] || attrs[:image]
-    meta = if img, do: Map.put(meta, "image", img) |> Map.put("profile_image_url", img), else: meta
+    img =
+      attrs["profile_image_url"] || attrs[:profile_image_url] || attrs["image"] || attrs[:image]
+
+    meta =
+      if img, do: Map.put(meta, "image", img) |> Map.put("profile_image_url", img), else: meta
 
     tags = attrs["tags"] || attrs[:tags] || attrs["looking_for"] || attrs[:looking_for]
-    meta = if tags && is_list(tags), do: Map.put(meta, "tags", tags) |> Map.put("looking_for", tags), else: meta
+
+    meta =
+      if tags && is_list(tags),
+        do: Map.put(meta, "tags", tags) |> Map.put("looking_for", tags),
+        else: meta
 
     # 🚀 STRATEGY METADATA: Persist the free-text strategic blocks submitted by the
     # proposal composer. `looking_for` may arrive as a comma separated string, so we
@@ -531,6 +552,48 @@ defmodule Kollective.Businesses.Business do
 
         val when val in ["Retail", "retail", "Commerce"] ->
           "retail"
+
+        val when val in ["Retail & Crafts", "retail_crafts", "Crafts", "crafts"] ->
+          "retail"
+
+        val when val in ["Grocery Store", "grocery_store", "Grocery", "grocery"] ->
+          "retail"
+
+        val
+        when val in [
+               "Fitness & Wellness",
+               "fitness_wellness",
+               "Fitness",
+               "fitness",
+               "Wellness",
+               "wellness"
+             ] ->
+          "healthcare"
+
+        val
+        when val in [
+               "Transportation",
+               "transportation",
+               "Movers",
+               "movers",
+               "Logistics",
+               "logistics",
+               "Beauty & Personal Care",
+               "beauty_personal_care",
+               "Beauty",
+               "beauty",
+               "Personal Care",
+               "personal_care",
+               "Cleaning Services",
+               "cleaning_services",
+               "Professional Services",
+               "professional_services",
+               "Legal Services",
+               "legal_services",
+               "Tax Services",
+               "tax_services"
+             ] ->
+          "services"
 
         val when val in ["Services", "services", "Professional Services"] ->
           "services"
@@ -714,6 +777,7 @@ defmodule Kollective.Businesses.Business do
     meta = if reviews_count, do: Map.put(meta, "reviews_count", reviews_count), else: meta
 
     images = attrs["images"] || attrs[:images] || attrs["gallery"] || attrs[:gallery]
+
     meta =
       if images && is_list(images) do
         Map.put(meta, "images", images) |> Map.put("gallery", images)

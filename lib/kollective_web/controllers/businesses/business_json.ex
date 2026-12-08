@@ -27,11 +27,31 @@ defmodule KollectiveWeb.BusinessJSON do
     %{
       id: to_string(business.id),
       name: business.name,
+      description: business.description,
+      category: business.category,
+      sub_category: business.sub_category,
       legal_structure: business.legal_structure,
+      address: business.address,
+      city: business.city,
+      state: business.state,
+      zip: business.zip,
+      country: business.country,
+      email: business.email,
+      phone: business.phone,
+      website: business.website,
+      year_established: business.year_established,
+      employees:
+        Map.get(meta, "employee_range") ||
+          if(business.number_of_employees,
+            do: to_string(business.number_of_employees),
+            else: "1-5"
+          ),
       business_hours: Map.get(meta, "business_hours", "9:00 AM - 5:00 PM"),
       hours: Map.get(meta, "business_hours") || Map.get(meta, "hours", "9:00 AM - 5:00 PM"),
       profile_image_url: business.profile_image_url,
       image: business.profile_image_url,
+      images: Map.get(meta, "images") || Map.get(meta, "gallery") || [],
+      gallery: Map.get(meta, "gallery") || Map.get(meta, "images") || [],
       # 🚀 ASYNC PRELOAD INTEGRATION: Injects the image optimization flag
       is_image_processed: is_processed,
       services: Map.get(meta, "services", []),
@@ -64,10 +84,22 @@ defmodule KollectiveWeb.BusinessJSON do
       is_image_processed: is_processed,
       tags: Map.get(meta, "tags") || Map.get(meta, "looking_for") || [],
       looking_for: Map.get(meta, "looking_for") || Map.get(meta, "tags") || [],
-      looking_for_text: strategy_text(meta, "looking_for_text") || strategy_text(meta, "looking_for"),
+      cooperative: true,
+      legal_structure: proposal.legal_structure,
+      upvotes_count: proposal.upvotes_count || 0,
+      endorsements_count: proposal.upvotes_count || 0,
+      endorsement_count: proposal.upvotes_count || 0,
+      endorsed_by_me: Map.get(proposal, :endorsed_by_me, false),
+      endorsement_threshold: endorsement_threshold(proposal),
+      quorum_reached: (proposal.upvotes_count || 0) >= endorsement_threshold(proposal),
+      looking_for_text:
+        strategy_text(meta, "looking_for_text") || strategy_text(meta, "looking_for"),
       implementation_strategy: strategy_text(meta, "implementation_strategy"),
+      community_need: strategy_text(meta, "community_need"),
       project_milestones: strategy_text(meta, "project_milestones"),
       cooperative_model: strategy_text(meta, "cooperative_model"),
+      governance_model: strategy_text(meta, "governance_model"),
+      decision_model: strategy_text(meta, "decision_model"),
       status: Map.get(funding, "status", "New"),
       fundingGoal: money_req,
       money_required: money_req,
@@ -105,9 +137,17 @@ defmodule KollectiveWeb.BusinessJSON do
       category: item.category,
       sub_category: item.sub_category,
       type: item.type,
+      legal_structure: item.legal_structure,
+      cooperative: cooperative_owner?(item),
       verification_status: item.verification_status,
       verified: item.verification_status == "verified",
       open: true,
+      upvotes_count: item.upvotes_count || 0,
+      endorsements_count: item.upvotes_count || 0,
+      endorsement_count: item.upvotes_count || 0,
+      endorsed_by_me: Map.get(item, :endorsed_by_me, false),
+      endorsement_threshold: endorsement_threshold(item),
+      quorum_reached: (item.upvotes_count || 0) >= endorsement_threshold(item),
       rating: Map.get(meta, "rating", 5.0),
       reviewsCount: Map.get(meta, "reviews_count", 0),
       image: item.profile_image_url,
@@ -189,6 +229,11 @@ defmodule KollectiveWeb.BusinessJSON do
       verified: item.verification_status == "verified",
       open: true,
       upvotes_count: item.upvotes_count,
+      endorsements_count: item.upvotes_count || 0,
+      endorsement_count: item.upvotes_count || 0,
+      endorsed_by_me: Map.get(item, :endorsed_by_me, false),
+      endorsement_threshold: endorsement_threshold(item),
+      quorum_reached: (item.upvotes_count || 0) >= endorsement_threshold(item),
       comments_count: item.comments_count,
       inserted_at: format_datetime(item.inserted_at),
       legal_structure: item.legal_structure,
@@ -211,10 +256,14 @@ defmodule KollectiveWeb.BusinessJSON do
       services: Map.get(meta, "services", []),
       tags: Map.get(meta, "tags", []),
       looking_for: Map.get(meta, "looking_for") || Map.get(meta, "tags") || [],
-      looking_for_text: strategy_text(meta, "looking_for_text") || strategy_text(meta, "looking_for"),
+      looking_for_text:
+        strategy_text(meta, "looking_for_text") || strategy_text(meta, "looking_for"),
       implementation_strategy: strategy_text(meta, "implementation_strategy"),
+      community_need: strategy_text(meta, "community_need"),
       project_milestones: strategy_text(meta, "project_milestones"),
       cooperative_model: strategy_text(meta, "cooperative_model"),
+      governance_model: strategy_text(meta, "governance_model"),
+      decision_model: strategy_text(meta, "decision_model"),
       address: item.address,
       city: item.city,
       state: item.state,
@@ -297,6 +346,37 @@ defmodule KollectiveWeb.BusinessJSON do
       number_of_employees: item.number_of_employees,
       profile_image_url: item.profile_image_url
     }
+  end
+
+  defp endorsement_threshold(item) do
+    meta = Map.get(item, :metadata) || %{}
+
+    value =
+      Map.get(meta, "endorsement_threshold") ||
+        Map.get(meta, :endorsement_threshold) ||
+        Map.get(meta, "endorsement_quorum") ||
+        Map.get(meta, :endorsement_quorum)
+
+    case value do
+      v when is_integer(v) and v > 0 ->
+        v
+
+      v when is_binary(v) ->
+        case Integer.parse(v) do
+          {parsed, _} when parsed > 0 -> parsed
+          _ -> 25
+        end
+
+      _ ->
+        25
+    end
+  end
+
+  defp cooperative_owner?(item) do
+    structure = String.downcase(to_string(item.legal_structure || ""))
+
+    String.contains?(structure, "co-op") or String.contains?(structure, "cooperative") or
+      String.contains?(structure, "collective") or String.contains?(structure, "worker-owned")
   end
 
   defp serialize_owner(%{user: %Ecto.Association.NotLoaded{}}), do: nil

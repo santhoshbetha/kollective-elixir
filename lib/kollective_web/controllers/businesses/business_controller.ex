@@ -1,6 +1,9 @@
 defmodule KollectiveWeb.BusinessController do
   use KollectiveWeb, :controller
-  alias Kollective.Businesses.Businesses
+  import Ecto.Query
+
+  alias Kollective.Repo
+  alias Kollective.Businesses.{Business, Businesses, Upvote}
   alias KollectiveWeb.BusinessJSON
   alias KollectiveWeb.Plugs.RequirePersonalAccount
 
@@ -8,7 +11,7 @@ defmodule KollectiveWeb.BusinessController do
 
   action_fallback KollectiveWeb.FallbackController
 
-  plug RequirePersonalAccount when action in [:create, :create_proposal]
+  plug RequirePersonalAccount when action in [:create, :create_proposal, :endorse_proposal]
 
   # POST /api/v1/businesses
   def create(conn, params) do
@@ -17,7 +20,8 @@ defmodule KollectiveWeb.BusinessController do
       |> put_status(:forbidden)
       |> json(%{
         error: "forbidden",
-        message: "Organizations cannot register businesses or submit proposals. Please switch to your personal profile."
+        message:
+          "Organizations cannot register businesses or submit proposals. Please switch to your personal profile."
       })
     else
       business_params = Map.get(params, "business", params)
@@ -49,7 +53,8 @@ defmodule KollectiveWeb.BusinessController do
       |> put_status(:forbidden)
       |> json(%{
         error: "forbidden",
-        message: "Organizations cannot register businesses or submit proposals. Please switch to your personal profile."
+        message:
+          "Organizations cannot register businesses or submit proposals. Please switch to your personal profile."
       })
     else
       proposal_params = Map.get(params, "proposal", params)
@@ -237,6 +242,7 @@ defmodule KollectiveWeb.BusinessController do
     ]
 
     discovery_items = Businesses.list_local_businesses(user, type, opts)
+    discovery_items = attach_endorsements(discovery_items, user)
 
     conn
     |> put_status(:ok)
@@ -271,6 +277,7 @@ defmodule KollectiveWeb.BusinessController do
     # Fetch and enforce that the record type strictly matches "proposals"
     try do
       proposal = Businesses.get_business_by_type!(id, "proposals")
+      proposal = attach_endorsements([proposal], conn.assigns[:current_user]) |> List.first()
 
       conn
       |> put_status(:ok)
@@ -278,6 +285,51 @@ defmodule KollectiveWeb.BusinessController do
         status: "success",
         data: BusinessJSON.data(proposal)
       })
+    rescue
+      Ecto.NoResultsError ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{status: "error", message: "Business proposal not found."})
+    end
+  end
+
+  # POST /api/v1/business_proposals/:id/endorse
+  # One-click community endorsement with an idempotent toggle and quorum payload.
+  def endorse_proposal(conn, %{"id" => id}) do
+    user = conn.assigns.current_user
+
+    try do
+      proposal = Businesses.get_business_by_type!(id, "proposals")
+
+      result =
+        case Businesses.toggle_upvote_business(user.id, proposal.id) do
+          {:ok, {:ok, action}} -> {:ok, action}
+          {:ok, action} when action in [:inserted, :removed] -> {:ok, action}
+          other -> other
+        end
+
+      case result do
+        {:ok, action} ->
+          refreshed = Repo.get(Business, proposal.id)
+          threshold = endorsement_threshold_for(refreshed)
+
+          conn
+          |> put_status(:ok)
+          |> json(%{
+            status: "success",
+            action: to_string(action),
+            endorsed: action == :inserted,
+            upvotes_count: refreshed.upvotes_count || 0,
+            endorsements_count: refreshed.upvotes_count || 0,
+            endorsement_threshold: threshold,
+            quorum_reached: (refreshed.upvotes_count || 0) >= threshold
+          })
+
+        _ ->
+          conn
+          |> put_status(:unprocessable_entity)
+          |> json(%{status: "error", message: "Unable to record endorsement."})
+      end
     rescue
       Ecto.NoResultsError ->
         conn
@@ -295,7 +347,10 @@ defmodule KollectiveWeb.BusinessController do
 
     cleaned_ext = Path.extname(filename) |> String.downcase()
     cleaned_ext = if cleaned_ext == "", do: ".jpg", else: cleaned_ext
-    unique_name = "business_#{System.system_time(:second)}_#{System.unique_integer([:positive])}#{cleaned_ext}"
+
+    unique_name =
+      "business_#{System.system_time(:second)}_#{System.unique_integer([:positive])}#{cleaned_ext}"
+
     relative_path = "businesses/#{user.id}/#{unique_name}"
     file_key = Kollective.Storage.object_key(relative_path)
 
@@ -305,7 +360,11 @@ defmodule KollectiveWeb.BusinessController do
           "/media/#{file_key}"
 
         @s3_engine != ExAws.S3 ->
-          case @s3_engine.presigned_url(s3_config(), :put, Kollective.Storage.bucket_name(), file_key,
+          case @s3_engine.presigned_url(
+                 s3_config(),
+                 :put,
+                 Kollective.Storage.bucket_name(),
+                 file_key,
                  expires_in: 900,
                  query_params: [{"Content-Type", content_type}]
                ) do
@@ -353,7 +412,9 @@ defmodule KollectiveWeb.BusinessController do
         {:error, :unauthorized} ->
           conn
           |> put_status(:forbidden)
-          |> json(%{error: "Action rejected: You are not the registered operator of this entity."})
+          |> json(%{
+            error: "Action rejected: You are not the registered operator of this entity."
+          })
 
         {:error, changeset} ->
           conn
@@ -386,13 +447,66 @@ defmodule KollectiveWeb.BusinessController do
         {:error, :unauthorized} ->
           conn
           |> put_status(:forbidden)
-          |> json(%{error: "Action rejected: You are not the registered operator of this entity."})
+          |> json(%{
+            error: "Action rejected: You are not the registered operator of this entity."
+          })
 
         {:error, changeset} ->
           conn
           |> put_status(:unprocessable_entity)
           |> json(KollectiveWeb.ChangesetJSON.error(%{changeset: changeset}))
       end
+    end
+  end
+
+  defp attach_endorsements(items, nil), do: items
+
+  defp attach_endorsements(items, user) when is_list(items) do
+    ids = items |> Enum.map(& &1.id) |> Enum.reject(&is_nil/1)
+
+    endorsed_ids =
+      if ids == [] do
+        MapSet.new()
+      else
+        Upvote
+        |> where([u], u.user_id == ^user.id and u.business_id in ^ids)
+        |> select([u], u.business_id)
+        |> Repo.all()
+        |> MapSet.new()
+      end
+
+    Enum.map(items, fn item ->
+      threshold = endorsement_threshold_for(item)
+
+      item
+      |> Map.put(:endorsed_by_me, MapSet.member?(endorsed_ids, item.id))
+      |> Map.put(:endorsement_threshold, threshold)
+    end)
+  end
+
+  defp attach_endorsements(items, _user), do: items
+
+  defp endorsement_threshold_for(item) do
+    meta = item.metadata || %{}
+
+    value =
+      Map.get(meta, "endorsement_threshold") ||
+        Map.get(meta, :endorsement_threshold) ||
+        Map.get(meta, "endorsement_quorum") ||
+        Map.get(meta, :endorsement_quorum)
+
+    case value do
+      v when is_integer(v) and v > 0 ->
+        v
+
+      v when is_binary(v) ->
+        case Integer.parse(v) do
+          {parsed, _} when parsed > 0 -> parsed
+          _ -> 25
+        end
+
+      _ ->
+        25
     end
   end
 
