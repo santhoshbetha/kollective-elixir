@@ -29,3 +29,11 @@ kollective-*.tar
 
 # Ignore local Mnesia runtime dump directories
 /Mnesia.*/
+
+# Runtime Mnesia database files
+Mnesia.*/
+
+# Local development uploaded media
+/priv/static/media/
+/priv/static/uploads/
+
