@@ -310,7 +310,8 @@ if bob && metro_tenants do
 end
 
 daily_chronicle =
-  case Repo.get_by(User, username: "daily_chronicle") || Repo.get_by(User, display_name: "The Daily Chronicle") do
+  case Repo.get_by(User, username: "daily_chronicle") ||
+         Repo.get_by(User, display_name: "The Daily Chronicle") do
     nil ->
       Repo.insert!(%User{
         display_name: "The Daily Chronicle",
@@ -411,7 +412,6 @@ if contributor_user && daily_chronicle do
   end
 end
 
-
 sample_posts = [
   %{
     user: alice,
@@ -472,7 +472,14 @@ sample_posts = [
 Enum.each(sample_posts, fn %{user: u, attrs: a} ->
   if u do
     content = a["content"]
-    existing = Repo.one(from p in Kollective.Posts.Post, where: p.user_id == ^u.id and (p.content == ^content or p.text == ^content), limit: 1)
+
+    existing =
+      Repo.one(
+        from p in Kollective.Posts.Post,
+          where: p.user_id == ^u.id and (p.content == ^content or p.text == ^content),
+          limit: 1
+      )
+
     if is_nil(existing) do
       case Posts.create_post(u, a) do
         {:ok, post} -> IO.puts("Created post #{post.id} for #{u.username}")
@@ -703,6 +710,7 @@ Enum.each(sample_events, fn %{user: u, attrs: a} ->
   if u do
     title = a["title"]
     existing = Repo.one(from e in Kollective.Events.Event, where: e.title == ^title, limit: 1)
+
     if is_nil(existing) do
       case Events.create_event(u, a) do
         {:ok, ev} -> IO.puts("Created event #{ev.title}")
@@ -710,11 +718,13 @@ Enum.each(sample_events, fn %{user: u, attrs: a} ->
       end
     else
       IO.puts("Event already exists: #{title}")
+
       update_set = [
         latitude: a["latitude"],
         longitude: a["longitude"],
         origin_state: a["origin_state"],
         origin_country: a["origin_country"] || "US",
+        city_name: a["city_name"],
         target_scope: String.to_atom(a["target_scope"] || "local"),
         category: a["category"],
         participation_format: a["participation_format"],
@@ -724,9 +734,13 @@ Enum.each(sample_events, fn %{user: u, attrs: a} ->
         start_time: a["start_time"],
         end_time: a["end_time"]
       ]
+
       update_set =
         if a["longitude"] && a["latitude"] do
-          Keyword.put(update_set, :location, %Geo.Point{coordinates: {a["longitude"], a["latitude"]}, srid: 4326})
+          Keyword.put(update_set, :location, %Geo.Point{
+            coordinates: {a["longitude"], a["latitude"]},
+            srid: 4326
+          })
         else
           update_set
         end
@@ -739,11 +753,21 @@ end)
 
 # Ensure deterministic coordinates and origin states for sample events
 Repo.update_all(
-  from(e in Kollective.Events.Event, where: e.title in ["Downtown Austin Tech Meetup", "Central Texas Music Festival", "San Antonio Cultural Community Fair"]),
+  from(e in Kollective.Events.Event,
+    where:
+      e.title in [
+        "Downtown Austin Tech Meetup",
+        "Central Texas Music Festival",
+        "San Antonio Cultural Community Fair"
+      ]
+  ),
   set: [origin_state: "TX"]
 )
+
 Repo.update_all(
-  from(e in Kollective.Events.Event, where: e.title in ["Silicon Valley AI Summit", "Golden State Ecology Conference"]),
+  from(e in Kollective.Events.Event,
+    where: e.title in ["Silicon Valley AI Summit", "Golden State Ecology Conference"]
+  ),
   set: [origin_state: "CA"]
 )
 
@@ -757,7 +781,8 @@ alias Kollective.Businesses.Business
 sample_businesses_data = [
   %{
     name: "Austin Coffee Co-op",
-    description: "A community-supported worker cooperative serving ethical organic espresso and fair-trade coffee.",
+    description:
+      "A community-supported worker cooperative serving ethical organic espresso and fair-trade coffee.",
     type: "existing",
     category: "food_beverage",
     sub_category: "cafe_coffee",
@@ -786,7 +811,8 @@ sample_businesses_data = [
   },
   %{
     name: "South Austin Maker Space",
-    description: "Shared community workshop featuring woodworking equipment, 3D printers, and digital fabrication tools.",
+    description:
+      "Shared community workshop featuring woodworking equipment, 3D printers, and digital fabrication tools.",
     type: "existing",
     category: "manufacturing",
     sub_category: "artisan_crafting",
@@ -815,7 +841,8 @@ sample_businesses_data = [
   },
   %{
     name: "North Austin Tech Lab",
-    description: "Open source software development and decentralized networking laboratory for civic tech infrastructure.",
+    description:
+      "Open source software development and decentralized networking laboratory for civic tech infrastructure.",
     type: "existing",
     category: "technology",
     sub_category: "software_saas",
@@ -844,7 +871,8 @@ sample_businesses_data = [
   },
   %{
     name: "Round Rock Artisans",
-    description: "Local artisan collective retail market offering handcrafted ceramics, textiles, and neighborhood goods.",
+    description:
+      "Local artisan collective retail market offering handcrafted ceramics, textiles, and neighborhood goods.",
     type: "existing",
     category: "retail",
     sub_category: "handmade_crafts",
@@ -873,7 +901,8 @@ sample_businesses_data = [
   },
   %{
     name: "San Marcos Green Energy",
-    description: "Community-owned solar power microgrid generating clean renewable power for local households.",
+    description:
+      "Community-owned solar power microgrid generating clean renewable power for local households.",
     type: "existing",
     category: "sustainable_energy",
     sub_category: "solar_coop",
@@ -902,7 +931,8 @@ sample_businesses_data = [
   },
   %{
     name: "San Antonio Community Press",
-    description: "Independent radical bookstore, community print shop, and literary space supporting local authors.",
+    description:
+      "Independent radical bookstore, community print shop, and literary space supporting local authors.",
     type: "existing",
     category: "retail",
     sub_category: "bookstore",
@@ -933,17 +963,20 @@ sample_businesses_data = [
 
 Enum.each(sample_businesses_data, fn bdata ->
   name = bdata.name
+
   case Repo.get_by(Business, name: name) do
     nil ->
       %Business{}
       |> Ecto.Changeset.change(bdata)
       |> Repo.insert!()
+
       IO.puts("   ✅ Seeded business: #{name}")
 
     existing ->
       existing
       |> Ecto.Changeset.change(bdata)
       |> Repo.update!()
+
       IO.puts("   🔄 Updated business: #{name}")
   end
 end)
@@ -951,7 +984,8 @@ end)
 sample_proposals_data = [
   %{
     name: "Austin Community Bio-Pharmacy",
-    description: "Grassroots community pharmacy dispensing affordable generic medications and botanical health supplies.",
+    description:
+      "Grassroots community pharmacy dispensing affordable generic medications and botanical health supplies.",
     type: "proposals",
     category: "healthcare",
     sub_category: "medical_clinic",
@@ -983,7 +1017,8 @@ sample_proposals_data = [
   },
   %{
     name: "Texas Solar Microgrid Initiative",
-    description: "Resilient neighborhood rooftop solar installations and neighborhood battery storage cooperative.",
+    description:
+      "Resilient neighborhood rooftop solar installations and neighborhood battery storage cooperative.",
     type: "proposals",
     category: "sustainable_energy",
     sub_category: "solar_coop",
@@ -998,8 +1033,8 @@ sample_proposals_data = [
     metadata: %{
       "funding_data" => %{
         "funding_required" => true,
-        "fundingGoal" => 120000,
-        "money_required" => 120000,
+        "fundingGoal" => 120_000,
+        "money_required" => 120_000,
         "minInvest" => 100,
         "minimum_amount" => 100,
         "maxInvest" => 10000,
@@ -1015,7 +1050,8 @@ sample_proposals_data = [
   },
   %{
     name: "Central Texas Grain Milling Co-op",
-    description: "Regional organic flour and heritage heirloom grain processing facility supporting sustainable farming.",
+    description:
+      "Regional organic flour and heritage heirloom grain processing facility supporting sustainable farming.",
     type: "proposals",
     category: "agriculture",
     sub_category: "organic_farm",
@@ -1049,17 +1085,20 @@ sample_proposals_data = [
 
 Enum.each(sample_proposals_data, fn pdata ->
   name = pdata.name
+
   case Repo.get_by(Business, name: name) do
     nil ->
       %Business{}
       |> Ecto.Changeset.change(pdata)
       |> Repo.insert!()
+
       IO.puts("   ✅ Seeded proposal: #{name}")
 
     existing ->
       existing
       |> Ecto.Changeset.change(pdata)
       |> Repo.update!()
+
       IO.puts("   🔄 Updated proposal: #{name}")
   end
 end)

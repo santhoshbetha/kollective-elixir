@@ -65,22 +65,33 @@ defmodule KollectiveWeb.EventJSON do
 
       # Location string convenience and preloaded structured geography
       location_name: event.location_name,
+      venue_name: event.location_name,
       location_string: format_location_string(event),
+      address: event.street,
       latitude: event.latitude,
       longitude: event.longitude,
       origin_state: event.origin_state,
       state: event.origin_state,
-      city: city_name(event.origin_city),
-      city_name: city_name(event.origin_city),
+      city: event.city_name || city_name(event.origin_city),
+      city_name: event.city_name || city_name(event.origin_city),
+      country: event.origin_country,
+      country_code: event.origin_country,
       street: event.street,
+      is_online: online_event?(event),
+      stream_url: event.location_url,
+      location_url: event.location_url,
       organization_id: event.organization_id,
       host_type: if(event.organization_id, do: "organization", else: "individual"),
       location: %{
         name: event.location_name,
-        city: city_name(event.origin_city),
+        venue_name: event.location_name,
+        city: event.city_name || city_name(event.origin_city),
         address: event.street,
+        street: event.street,
         state: event.origin_state,
         country: event.origin_country,
+        is_online: online_event?(event),
+        stream_url: event.location_url,
         # Recursive District Stack (National > State > Local)
         district_l1: PoliticalDistrictJSON.data(event.origin_district_l1),
         district_l2: PoliticalDistrictJSON.data(event.origin_district_l2),
@@ -105,6 +116,14 @@ defmodule KollectiveWeb.EventJSON do
   defp format_label("hybrid"), do: "Hybrid"
   defp format_label(other) when is_binary(other), do: other
   defp format_label(_), do: "In-Person"
+
+  defp online_event?(event) do
+    String.downcase(to_string(event.participation_format || "")) in [
+      "online",
+      "online_virtual",
+      "virtual"
+    ]
+  end
 
   defp scope_key(scope) when scope in [:state, "state"], do: "state"
   defp scope_key(scope) when scope in [:country, "country"], do: "national"
@@ -145,17 +164,27 @@ defmodule KollectiveWeb.EventJSON do
 
   defp format_location_string(event) do
     cond do
-      event.participation_format == "online_virtual" ->
+      online_event?(event) ->
         event.location_url || "Online"
 
-      event.location_name && event.location_name != "" ->
-        event.location_name
-
-      event.street && event.street != "" ->
-        event.street
-
       true ->
-        "Location TBA"
+        parts =
+          [
+            event.location_name,
+            event.street,
+            event.city_name,
+            city_name(event.origin_city),
+            event.origin_state,
+            event.origin_country
+          ]
+          |> Enum.reject(fn value -> is_nil(value) or String.trim(to_string(value)) == "" end)
+          |> Enum.map(&to_string/1)
+          |> Enum.uniq()
+
+        case parts do
+          [] -> "Location TBA"
+          values -> Enum.join(values, ", ")
+        end
     end
   end
 

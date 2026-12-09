@@ -40,6 +40,80 @@ defmodule KollectiveWeb.EventControllerTest do
 
       assert is_list(response["data"])
     end
+
+    test "serializes full location fields for local, state, and national events", %{
+      conn: conn,
+      user: user
+    } do
+      _local =
+        insert(:event,
+          created_by: user.id,
+          user: user,
+          title: "Local TX Event",
+          street: "100 Congress Ave",
+          city_name: "Austin",
+          origin_state: "TX",
+          origin_country: "US",
+          target_scope: :local,
+          participation_format: "in_person"
+        )
+
+      _state =
+        insert(:event,
+          created_by: user.id,
+          user: user,
+          title: "State Fullname Event",
+          street: "200 Main St",
+          city_name: "Dallas",
+          origin_state: "Texas",
+          origin_country: "US",
+          target_scope: :state,
+          participation_format: "in_person"
+        )
+
+      _national =
+        insert(:event,
+          created_by: user.id,
+          user: user,
+          title: "National Virtual Event",
+          city_name: "Austin",
+          origin_state: "TX",
+          origin_country: "US",
+          target_scope: :country,
+          participation_format: "online_virtual",
+          location_url: "https://example.com/stream"
+        )
+
+      response = conn |> get(~p"/api/v1/events") |> json_response(200)
+
+      by_title =
+        response["data"]
+        |> Enum.filter(&is_binary(&1["title"]))
+        |> Map.new(&{&1["title"], &1})
+
+      local = by_title["Local TX Event"]
+      assert local["address"] == "100 Congress Ave"
+      assert local["city"] == "Austin"
+      assert local["state"] == "TX"
+      assert local["country"] == "US"
+      assert local["is_online"] == false
+
+      state = by_title["State Fullname Event"]
+      assert state["city"] == "Dallas"
+      assert state["state"] == "Texas"
+
+      national = by_title["National Virtual Event"]
+      assert national["is_online"] == true
+      assert national["stream_url"] == "https://example.com/stream"
+      assert national["city"] == "Austin"
+      assert national["country"] == "US"
+
+      # All three scopes are present in the index payload, so no scope can be
+      # silently dropped before the client-side scope filter runs.
+      assert Map.has_key?(by_title, "Local TX Event")
+      assert Map.has_key?(by_title, "State Fullname Event")
+      assert Map.has_key?(by_title, "National Virtual Event")
+    end
   end
 
   describe "show/2" do
@@ -312,6 +386,7 @@ defmodule KollectiveWeb.EventControllerTest do
 
     test "allows admin to update an event owned by another user", %{conn: conn} do
       admin_user = insert(:user, is_admin: true)
+
       admin_conn =
         conn
         |> assign(:current_user, admin_user)
@@ -319,6 +394,7 @@ defmodule KollectiveWeb.EventControllerTest do
 
       other_user = insert(:user)
       start_time = DateTime.utc_now() |> DateTime.add(1800, :second)
+
       other_event =
         insert(:event,
           created_by: other_user.id,
@@ -525,7 +601,11 @@ defmodule KollectiveWeb.EventControllerTest do
       # 5 miles -> only Austin
       res_5 =
         conn
-        |> post(~p"/api/v1/events/filter_by_date", %{"distance" => "5", "latitude" => 30.2672, "longitude" => -97.7431})
+        |> post(~p"/api/v1/events/filter_by_date", %{
+          "distance" => "5",
+          "latitude" => 30.2672,
+          "longitude" => -97.7431
+        })
         |> json_response(200)
 
       ids_5 = Enum.map(res_5["data"], & &1["id"])
@@ -536,7 +616,11 @@ defmodule KollectiveWeb.EventControllerTest do
       # 25 miles -> Austin and Round Rock, ordered by distance ascending
       res_25 =
         conn
-        |> post(~p"/api/v1/events/filter_by_date", %{"distance" => "25", "latitude" => 30.2672, "longitude" => -97.7431})
+        |> post(~p"/api/v1/events/filter_by_date", %{
+          "distance" => "25",
+          "latitude" => 30.2672,
+          "longitude" => -97.7431
+        })
         |> json_response(200)
 
       ids_25 = Enum.map(res_25["data"], & &1["id"])
@@ -546,7 +630,11 @@ defmodule KollectiveWeb.EventControllerTest do
       # 100 miles -> Austin, Round Rock, San Antonio ordered by distance ascending
       res_100 =
         conn
-        |> post(~p"/api/v1/events/filter_by_date", %{"distance" => "100", "latitude" => 30.2672, "longitude" => -97.7431})
+        |> post(~p"/api/v1/events/filter_by_date", %{
+          "distance" => "100",
+          "latitude" => 30.2672,
+          "longitude" => -97.7431
+        })
         |> json_response(200)
 
       ids_100 = Enum.map(res_100["data"], & &1["id"])
