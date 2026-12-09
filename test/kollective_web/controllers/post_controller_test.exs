@@ -154,6 +154,33 @@ defmodule KollectiveWeb.PostControllerTest do
       refute to_string(standard_post.id) in returned_ids
     end
 
+    test "serializes the author's resolved versioned avatar_url after an avatar update", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, _updated_user} =
+        Kollective.Accounts.Accounts.update_user_profile(user, %{
+          "avatar_url" => "https://cdn.example.com/avatar.jpg"
+        })
+
+      _post = post_fixture(user, %{content: "Avatar propagation check"})
+
+      response = conn |> get(~p"/api/v1/posts") |> json_response(200)
+
+      item =
+        Enum.find(response["data"], fn post ->
+          String.contains?(
+            "#{post["content"]} #{post["text"]}",
+            "Avatar propagation check"
+          )
+        end)
+
+      assert item
+      assert is_binary(item["author"]["avatar_url"])
+      assert item["author"]["avatar_url"] =~ "avatar.jpg"
+      assert item["author"]["avatar_url"] =~ "v="
+    end
+
     test "GET /api/v1/posts?scope=world excludes posts from user's country", %{
       conn: conn
     } do

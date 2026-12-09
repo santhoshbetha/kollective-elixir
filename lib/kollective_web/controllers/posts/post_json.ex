@@ -240,7 +240,7 @@ defmodule KollectiveWeb.PostJSON do
       Map.get(author, :display_name) || Map.get(author, :name) || Map.get(author, :username) ||
         "Anonymous"
 
-    avatar = Map.get(author, :avatar) || Map.get(author, :avatar_url) || "/default-avatar.jpg"
+    avatar = KollectiveWeb.AccountJSON.resolve_avatar(author)
     type = to_string(Map.get(author, :type) || "personal")
 
     %{
@@ -272,7 +272,7 @@ defmodule KollectiveWeb.PostJSON do
       id: to_string(Map.get(org, :id)),
       username: Map.get(org, :username),
       display_name: Map.get(org, :display_name),
-      avatar_url: Map.get(org, :avatar_url) || "/default-avatar.jpg"
+      avatar_url: KollectiveWeb.AccountJSON.resolve_avatar(org)
     }
   end
 

@@ -580,14 +580,26 @@ defmodule KollectiveWeb.AccountJSON do
   defp district_name(dist), do: dist.name || dist.type_label
 
   def resolve_avatar(%{avatar_url: avatar_url} = user) when not is_nil(avatar_url) do
-    Kollective.Media.UserAvatar.url({avatar_url, user}, :original) || "/default-avatar.jpg"
+    url = Kollective.Media.UserAvatar.url({avatar_url, user}, :original) || "/default-avatar.jpg"
+    append_cache_version(url, user)
   end
 
   def resolve_avatar(_), do: "/default-avatar.jpg"
 
   defp resolve_cover(%{cover_image_url: cover_url} = user) when not is_nil(cover_url) do
-    Kollective.Media.UserCover.url({cover_url, user}, :original) || "/default-banner-bg.jpg"
+    url = Kollective.Media.UserCover.url({cover_url, user}, :original) || "/default-banner-bg.jpg"
+    append_cache_version(url, user)
   end
 
   defp resolve_cover(_), do: "/default-banner-bg.jpg"
+
+  # Bust CDN/browser caches whenever the user row changes so a newly uploaded
+  # avatar is visible on the next post/profile fetch without a hard refresh.
+  defp append_cache_version(url, %{updated_at: %DateTime{} = updated_at}) when is_binary(url) do
+    version = DateTime.to_unix(updated_at)
+    separator = if String.contains?(url, "?"), do: "&", else: "?"
+    "#{url}#{separator}v=#{version}"
+  end
+
+  defp append_cache_version(url, _), do: url
 end

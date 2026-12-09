@@ -143,8 +143,8 @@ defmodule KollectiveWeb.SessionControllerTest do
       # Core profile
       assert profile["bio"] == "Civic researcher and open-source contributor"
       assert profile["note"] == "Civic researcher and open-source contributor"
-      assert profile["avatar"] == "https://cdn.kollective.social/avatars/alice.png"
-      assert profile["header"] == "https://cdn.kollective.social/banners/alice_banner.png"
+      assert profile["avatar"] =~ "https://cdn.kollective.social/avatars/alice.png?v="
+      assert profile["header"] =~ "https://cdn.kollective.social/banners/alice_banner.png?v="
 
       # Verification Fields
       assert profile["is_verified"] == true
@@ -221,7 +221,8 @@ defmodule KollectiveWeb.SessionControllerTest do
       assert conn.status == 400
     end
 
-    test "revokes both personal and organization-scoped session tokens for the user upon logout", %{conn: conn, user: user} do
+    test "revokes both personal and organization-scoped session tokens for the user upon logout",
+         %{conn: conn, user: user} do
       personal_token = Accounts.generate_user_session_token(user)
       org = insert(:user, type: :organization)
       org_token = Accounts.generate_user_session_token(user, org.id)
@@ -363,6 +364,7 @@ defmodule KollectiveWeb.SessionControllerTest do
   describe "POST /api/v1/session/switch_profile" do
     setup %{conn: conn} do
       user = user_fixture()
+
       {:ok, org} =
         Repo.insert(%Kollective.Accounts.User{
           display_name: "Action Union",
