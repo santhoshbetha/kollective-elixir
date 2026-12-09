@@ -57,6 +57,9 @@ defmodule Kollective.Application do
       # 🚀 IN-MEMORY RUNTIME CACHE (e.g. rate-limiting token buckets)
       Supervisor.child_spec({Cachex, :kollective_runtime_cache}, id: :cachex_runtime_cache),
 
+      # 🚀 TRENDING CACHE: country-scoped hashtag rankings (5 minute TTL)
+      Supervisor.child_spec({Cachex, :trending_cache}, id: :cachex_trending_cache),
+
       # 4. 🚀 LEASE REAPER: Automatically frees expired incident moderation locks
       Kollective.Database.MnesiaLeaseReaper,
 
@@ -102,7 +105,10 @@ defmodule Kollective.Application do
             false
 
           {:error, reason} ->
-            Logger.warning("⚠️ [LIBCLUSTER]: Socket check on port #{port} returned #{inspect(reason)}.")
+            Logger.warning(
+              "⚠️ [LIBCLUSTER]: Socket check on port #{port} returned #{inspect(reason)}."
+            )
+
             true
         end
       else
@@ -113,4 +119,3 @@ defmodule Kollective.Application do
 
   defp sanitize_topologies(_), do: []
 end
-
