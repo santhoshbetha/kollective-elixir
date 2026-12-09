@@ -783,6 +783,24 @@ defmodule Kollective.Accounts.User do
         do: Map.put_new(attrs, "official_website", website),
         else: attrs
 
+    # Raw PostGIS/WKT coordinates are never valid profile copy. Drop them so a
+    # bad client cannot persist `POINT(...)` into the location text field.
+    attrs =
+      case Map.get(attrs, "location") || Map.get(attrs, :location) do
+        location when is_binary(location) ->
+          if Regex.match?(
+               ~r/^\s*(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\s*\(/i,
+               location
+             ) do
+            attrs |> Map.delete("location") |> Map.delete(:location)
+          else
+            attrs
+          end
+
+        _ ->
+          attrs
+      end
+
     attrs
   end
 
@@ -795,7 +813,7 @@ defmodule Kollective.Accounts.User do
           []
 
         is_binary(value) ->
-          if String.starts_with?(value, ["http://", "https://", "/", "data:"]) do
+          if String.starts_with?(value, ["http://", "https://", "/"]) do
             []
           else
             [{field, "must be a valid asset URL"}]

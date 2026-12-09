@@ -3,6 +3,9 @@ defmodule KollectiveWeb.ProfileControllerTest do
 
   import Kollective.AccountsFixtures
 
+  alias Kollective.Accounts.User
+  alias Kollective.Repo
+
   setup do
     user = user_fixture(%{username: "city_planning_test"})
     {:ok, user: user}
@@ -48,7 +51,11 @@ defmodule KollectiveWeb.ProfileControllerTest do
     end
 
     test "generates presigned upload tickets for 'event' banner asset type", %{conn: conn} do
-      params = %{"filename" => "summit_banner.jpg", "type" => "event", "content_type" => "image/jpeg"}
+      params = %{
+        "filename" => "summit_banner.jpg",
+        "type" => "event",
+        "content_type" => "image/jpeg"
+      }
 
       response =
         conn
@@ -66,7 +73,11 @@ defmodule KollectiveWeb.ProfileControllerTest do
     end
 
     test "generates presigned upload tickets for 'business' profile asset type", %{conn: conn} do
-      params = %{"filename" => "storefront.png", "type" => "business", "content_type" => "image/png"}
+      params = %{
+        "filename" => "storefront.png",
+        "type" => "business",
+        "content_type" => "image/png"
+      }
 
       response =
         conn
@@ -83,7 +94,9 @@ defmodule KollectiveWeb.ProfileControllerTest do
       assert response["final_asset_url"] =~ "/business/"
     end
 
-    test "strictly isolates uploaded profile and event assets under test storage prefix", %{conn: conn} do
+    test "strictly isolates uploaded profile and event assets under test storage prefix", %{
+      conn: conn
+    } do
       for asset_type <- ["avatar", "banner", "event", "business"] do
         params = %{"filename" => "image.png", "type" => asset_type, "content_type" => "image/png"}
 
@@ -99,7 +112,11 @@ defmodule KollectiveWeb.ProfileControllerTest do
     end
 
     test "rejects unsupported asset type with 400 bad_request", %{conn: conn} do
-      params = %{"filename" => "malicious.exe", "type" => "unsupported_type", "content_type" => "application/octet-stream"}
+      params = %{
+        "filename" => "malicious.exe",
+        "type" => "unsupported_type",
+        "content_type" => "application/octet-stream"
+      }
 
       response =
         conn
@@ -107,6 +124,86 @@ defmodule KollectiveWeb.ProfileControllerTest do
         |> json_response(400)
 
       assert response["error"] == "Invalid asset type parameters."
+    end
+  end
+
+  describe "PUT /api/v1/profile" do
+    setup %{conn: conn, user: user} do
+      authenticated_conn =
+        conn
+        |> put_req_header("accept", "application/json")
+        |> assign(:current_user, user)
+        |> assign(:current_scope, %{user: user})
+
+      {:ok, conn: authenticated_conn, user: user}
+    end
+
+    test "saves editable text fields with 200 OK", %{conn: conn, user: user} do
+      response =
+        conn
+        |> put(~p"/api/v1/profile", %{
+          "user" => %{
+            "display_name" => "Updated Citizen",
+            "bio" => "A revised civic biography.",
+            "official_website" => "https://example.com/citizen",
+            "location" => "Austin, TX"
+          }
+        })
+        |> json_response(200)
+
+      assert response["status"] == "success"
+      assert response["user"]["display_name"] == "Updated Citizen"
+      assert response["user"]["bio"] == "A revised civic biography."
+      assert response["user"]["location"] == "Austin, TX"
+
+      updated = Repo.get!(User, user.id)
+      assert updated.display_name == "Updated Citizen"
+      assert updated.bio == "A revised civic biography."
+      assert updated.official_website == "https://example.com/citizen"
+      assert updated.location == "Austin, TX"
+    end
+
+    test "persists immediate avatar and banner URLs", %{conn: conn, user: user} do
+      response =
+        conn
+        |> put(~p"/api/v1/profile", %{
+          "user" => %{
+            "avatar_url" => "https://cdn.example.com/avatar.jpg",
+            "cover_image_url" => "https://cdn.example.com/banner.jpg"
+          }
+        })
+        |> json_response(200)
+
+      assert response["status"] == "success"
+
+      updated = Repo.get!(User, user.id)
+      assert updated.avatar_url.file_name == "https://cdn.example.com/avatar.jpg"
+      assert updated.cover_image_url.file_name == "https://cdn.example.com/banner.jpg"
+    end
+
+    test "drops raw WKT location strings instead of persisting coordinates", %{
+      conn: conn,
+      user: user
+    } do
+      conn =
+        put(conn, ~p"/api/v1/profile", %{
+          "user" => %{"location" => "POINT(-97.7431 30.2672)", "bio" => "Still valid"}
+        })
+
+      assert conn.status == 200
+      updated = Repo.get!(User, user.id)
+      assert updated.location == nil
+      assert updated.bio == "Still valid"
+    end
+
+    test "rejects inline base64 avatar payloads with 422", %{conn: conn} do
+      conn =
+        put(conn, ~p"/api/v1/profile", %{
+          "user" => %{"avatar_url" => "data:image/png;base64,AAAA"}
+        })
+
+      assert conn.status == 422
+      assert json_response(conn, 422)["status"] == "error"
     end
   end
 end

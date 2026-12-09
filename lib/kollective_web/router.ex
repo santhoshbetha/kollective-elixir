@@ -170,6 +170,7 @@ defmodule KollectiveWeb.Router do
 
     # Main profile parameters modifier mapping
     put("/profile", ProfileController, :update)
+    patch("/profile", ProfileController, :update)
 
     get("/profile/authorized_organizations", ProfileController, :list_authorized_organizations)
   end
