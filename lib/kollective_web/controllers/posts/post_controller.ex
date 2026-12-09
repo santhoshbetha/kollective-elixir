@@ -7,6 +7,7 @@ defmodule KollectiveWeb.PostController do
   alias Kollective.Moderation.Moderation
   alias Kollective.Accounts.Accounts
   alias Kollective.Accounts.OrganizationMembership
+  alias Kollective.Events.Events
   alias KollectiveWeb.PostJSON
   alias KollectiveWeb.AccountJSON
   alias KollectiveWeb.ChangesetJSON
@@ -74,9 +75,17 @@ defmodule KollectiveWeb.PostController do
         _ -> "world"
       end
 
-    focal_x = post_params["focal_x"] || params["focal_x"] || get_in(post_params, ["meta", "focus", "x"]) || get_in(params, ["meta", "focus", "x"])
-    focal_y = post_params["focal_y"] || params["focal_y"] || get_in(post_params, ["meta", "focus", "y"]) || get_in(params, ["meta", "focus", "y"])
-    spoiler_text = post_params["spoiler_text"] || post_params["content_warning"] || params["spoiler_text"] || params["content_warning"]
+    focal_x =
+      post_params["focal_x"] || params["focal_x"] || get_in(post_params, ["meta", "focus", "x"]) ||
+        get_in(params, ["meta", "focus", "x"])
+
+    focal_y =
+      post_params["focal_y"] || params["focal_y"] || get_in(post_params, ["meta", "focus", "y"]) ||
+        get_in(params, ["meta", "focus", "y"])
+
+    spoiler_text =
+      post_params["spoiler_text"] || post_params["content_warning"] || params["spoiler_text"] ||
+        params["content_warning"]
 
     post_params =
       post_params
@@ -90,18 +99,26 @@ defmodule KollectiveWeb.PostController do
       )
       |> then(fn p -> if focal_x != nil, do: Map.put(p, "focal_x", focal_x), else: p end)
       |> then(fn p -> if focal_y != nil, do: Map.put(p, "focal_y", focal_y), else: p end)
-      |> then(fn p -> if spoiler_text != nil, do: Map.put(p, "spoiler_text", spoiler_text), else: p end)
+      |> then(fn p ->
+        if spoiler_text != nil, do: Map.put(p, "spoiler_text", spoiler_text), else: p
+      end)
       |> Map.put_new("media_attachments", params["media_attachments"])
       |> Map.put_new("media_ids", params["media_ids"])
       |> Map.put_new("images", params["images"])
       |> then(fn p ->
-        preview = p["preview_card"] || p["link_preview"] || params["preview_card"] || params["link_preview"]
+        preview =
+          p["preview_card"] || p["link_preview"] || params["preview_card"] ||
+            params["link_preview"]
+
         if is_map(preview) do
           p
           |> Map.put_new("link_url", preview["url"] || preview[:url])
           |> Map.put_new("link_title", preview["title"] || preview[:title])
           |> Map.put_new("link_description", preview["description"] || preview[:description])
-          |> Map.put_new("link_preview_image", preview["image_url"] || preview[:image_url] || preview["image"] || preview[:image])
+          |> Map.put_new(
+            "link_preview_image",
+            preview["image_url"] || preview[:image_url] || preview["image"] || preview[:image]
+          )
         else
           p
         end
@@ -148,6 +165,15 @@ defmodule KollectiveWeb.PostController do
         |> json(%{
           error: "forbidden",
           message: "You are not an approved member of this organization."
+        })
+
+      category == "voice" and
+          not valid_campaign_link?(post_params["campaign_id"], user, final_org_id) ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{
+          error: "invalid_campaign",
+          message: "The linked campaign must be your own current or upcoming Organize campaign."
         })
 
       true ->
@@ -301,7 +327,8 @@ defmodule KollectiveWeb.PostController do
         |> json(%{error: "Post not found"})
 
       {:ok, %{ancestors: ancestors, focus: focus, descendants: descendants}} ->
-        focus_author = Map.get(focus, :author) || (Map.get(focus, :post) && Map.get(focus.post, :author))
+        focus_author =
+          Map.get(focus, :author) || (Map.get(focus, :post) && Map.get(focus.post, :author))
 
         if current_user && focus_author && Accounts.blocks?(focus_author, current_user) do
           conn
@@ -383,7 +410,9 @@ defmodule KollectiveWeb.PostController do
         end
       end)
       |> then(fn p ->
-        sp = Map.get(raw_post_params, "spoiler_text") || Map.get(raw_post_params, "content_warning")
+        sp =
+          Map.get(raw_post_params, "spoiler_text") || Map.get(raw_post_params, "content_warning")
+
         if sp != nil, do: Map.put(p, "spoiler_text", sp), else: p
       end)
 
@@ -895,6 +924,18 @@ defmodule KollectiveWeb.PostController do
 
   # --- Controller Private Helpers ---
   defp guest_ip(conn), do: conn.remote_ip |> :inet.ntoa() |> to_string()
+
+  # A Voice post may link only to an active Organize campaign owned by the
+  # author or their active organization.
+  defp valid_campaign_link?(nil, _user, _organization_id), do: true
+  defp valid_campaign_link?("", _user, _organization_id), do: true
+
+  defp valid_campaign_link?(campaign_id, %Kollective.Accounts.User{} = user, organization_id)
+       when is_binary(campaign_id) do
+    Events.owned_active_campaign?(campaign_id, user, organization_id)
+  end
+
+  defp valid_campaign_link?(_campaign_id, _user, _organization_id), do: false
 
   defp enqueue_security_alert(type, uid, ip, strikes, notes) do
     %{"type" => type, "user_id" => uid, "ip" => ip, "strikes" => strikes, "notes" => notes}

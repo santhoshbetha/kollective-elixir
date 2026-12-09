@@ -273,12 +273,18 @@ defmodule KollectiveWeb.PostControllerTest do
       conn: conn,
       user: user
     } do
+      now = DateTime.utc_now()
+
       campaign =
         Kollective.Factory.insert(:event,
           user: user,
+          created_by: user.id,
           category: "town_hall",
           title: "Green Grid Assembly",
-          participants_count: 12
+          participants_count: 12,
+          event_status: "published",
+          start_time: DateTime.add(now, 86400, :second),
+          end_time: DateTime.add(now, 172_800, :second)
         )
 
       conn =
@@ -305,6 +311,63 @@ defmodule KollectiveWeb.PostControllerTest do
       assert serialized_campaign["title"] == "Green Grid Assembly"
       assert serialized_campaign["scope"] == "local"
       assert serialized_campaign["supporters_count"] == 12
+    end
+
+    test "POST /api/v1/posts rejects linking another user's campaign", %{conn: conn} do
+      now = DateTime.utc_now()
+      other_user = Kollective.Factory.insert(:user)
+
+      campaign =
+        Kollective.Factory.insert(:event,
+          user: other_user,
+          created_by: other_user.id,
+          category: "town_hall",
+          title: "Someone Else's Campaign",
+          event_status: "published",
+          start_time: DateTime.add(now, 86400, :second),
+          end_time: DateTime.add(now, 172_800, :second)
+        )
+
+      conn =
+        post(conn, ~p"/api/v1/posts", %{
+          "post" => %{
+            "content" => "Voice broadcast about another campaign",
+            "text" => "Voice broadcast about another campaign",
+            "category" => "voice",
+            "campaign_id" => to_string(campaign.id)
+          }
+        })
+
+      assert conn.status == 422
+      assert json_response(conn, 422)["error"] == "invalid_campaign"
+    end
+
+    test "POST /api/v1/posts rejects linking an ended campaign", %{conn: conn, user: user} do
+      now = DateTime.utc_now()
+
+      campaign =
+        Kollective.Factory.insert(:event,
+          user: user,
+          created_by: user.id,
+          category: "rally",
+          title: "Ended Campaign",
+          event_status: "published",
+          start_time: DateTime.add(now, -172_800, :second),
+          end_time: DateTime.add(now, -86_400, :second)
+        )
+
+      conn =
+        post(conn, ~p"/api/v1/posts", %{
+          "post" => %{
+            "content" => "Voice broadcast about a finished campaign",
+            "text" => "Voice broadcast about a finished campaign",
+            "category" => "voice",
+            "campaign_id" => to_string(campaign.id)
+          }
+        })
+
+      assert conn.status == 422
+      assert json_response(conn, 422)["error"] == "invalid_campaign"
     end
 
     test "POST /api/v1/posts/:id/reblog returns 422 when reblogging own post", %{

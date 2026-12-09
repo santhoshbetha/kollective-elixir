@@ -89,6 +89,120 @@ defmodule KollectiveWeb.ActionControllerTest do
       assert to_string(event2.id) in ids
     end
 
+    test "GET /api/v1/actions?mine=true&upcoming=true returns only the user's current/future campaigns",
+         %{conn: conn, user: user} do
+      now = DateTime.utc_now()
+
+      my_future =
+        insert(:event,
+          user: user,
+          created_by: user.id,
+          category: "protest",
+          event_status: "published",
+          title: "My Upcoming Campaign",
+          start_time: DateTime.add(now, 86_400, :second),
+          end_time: DateTime.add(now, 172_800, :second)
+        )
+
+      _my_past =
+        insert(:event,
+          user: user,
+          created_by: user.id,
+          category: "rally",
+          event_status: "published",
+          title: "My Ended Campaign",
+          start_time: DateTime.add(now, -172_800, :second),
+          end_time: DateTime.add(now, -86_400, :second)
+        )
+
+      other_user = insert(:user)
+
+      _other_future =
+        insert(:event,
+          user: other_user,
+          created_by: other_user.id,
+          category: "town_hall",
+          event_status: "published",
+          title: "Someone Else's Campaign",
+          start_time: DateTime.add(now, 86_400, :second),
+          end_time: DateTime.add(now, 172_800, :second)
+        )
+
+      response =
+        conn
+        |> get(~p"/api/v1/actions", %{
+          "mine" => "true",
+          "upcoming" => "true",
+          "identity" => "personal"
+        })
+        |> json_response(200)
+
+      ids = Enum.map(response["data"], & &1["id"])
+
+      assert ids == [to_string(my_future.id)]
+      refute "Someone Else's Campaign" in Enum.map(response["data"], & &1["title"])
+      refute "My Ended Campaign" in Enum.map(response["data"], & &1["title"])
+    end
+
+    test "GET /api/v1/actions?mine=true accepts an approved organization identity and rejects others",
+         %{conn: conn, user: user} do
+      now = DateTime.utc_now()
+
+      org =
+        insert(:user,
+          type: :organization,
+          username: "campaign_org_#{System.unique_integer([:positive])}"
+        )
+
+      {:ok, _membership} =
+        Kollective.Repo.insert(%Kollective.Accounts.OrganizationMembership{
+          user_id: user.id,
+          organization_id: org.id,
+          role: :admin,
+          status: :approved
+        })
+
+      org_campaign =
+        insert(:event,
+          user: user,
+          created_by: user.id,
+          organization: org,
+          organization_id: org.id,
+          category: "meeting",
+          event_status: "published",
+          title: "Org Strategy Call",
+          start_time: DateTime.add(now, 86_400, :second),
+          end_time: DateTime.add(now, 172_800, :second)
+        )
+
+      response =
+        conn
+        |> get(~p"/api/v1/actions", %{
+          "mine" => "true",
+          "upcoming" => "true",
+          "identity" => to_string(org.id)
+        })
+        |> json_response(200)
+
+      assert to_string(org_campaign.id) in Enum.map(response["data"], & &1["id"])
+
+      other_org =
+        insert(:user,
+          type: :organization,
+          username: "other_campaign_org_#{System.unique_integer([:positive])}"
+        )
+
+      forbidden =
+        conn
+        |> get(~p"/api/v1/actions", %{
+          "mine" => "true",
+          "upcoming" => "true",
+          "identity" => to_string(other_org.id)
+        })
+
+      assert forbidden.status == 403
+    end
+
     test "POST /api/v1/actions successfully launches a new grassroots action", %{
       conn: conn,
       user: _user

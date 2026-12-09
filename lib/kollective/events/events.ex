@@ -2713,6 +2713,73 @@ defmodule Kollective.Events.Events do
   end
 
   @doc """
+  Lists only the current user's own active Organize campaigns.
+
+  Ownership is the requesting user or, when posting as an organization, the
+  organization itself. Past/ended actions are excluded, results are distinct,
+  and the soonest upcoming action is returned first.
+  """
+  def list_my_active_collective_actions(%User{} = user, organization_id \\ nil) do
+    now = DateTime.utc_now()
+    ownership = campaign_ownership_dynamic(user, organization_id)
+
+    from(e in Event,
+      where: e.event_status == "published",
+      where: e.category in ~w(protest town_hall rally meeting),
+      where: ^ownership,
+      where: ^upcoming_campaign_dynamic(now),
+      distinct: true,
+      order_by: [asc_nulls_last: :start_time, asc: :id],
+      preload: [:user, :organization]
+    )
+    |> Repo.all()
+  end
+
+  @doc """
+  Returns true only when `campaign_id` is an active Organize action owned by
+  the requesting user (or their active organization) and has not ended.
+  """
+  def owned_active_campaign?(campaign_id, %User{} = user, organization_id \\ nil)
+      when is_binary(campaign_id) do
+    now = DateTime.utc_now()
+    ownership = campaign_ownership_dynamic(user, organization_id)
+
+    from(e in Event,
+      where: e.id == ^campaign_id,
+      where: e.event_status == "published",
+      where: e.category in ~w(protest town_hall rally meeting),
+      where: ^ownership,
+      where: ^upcoming_campaign_dynamic(now)
+    )
+    |> Repo.exists?()
+  end
+
+  def owned_active_campaign?(_campaign_id, _user, _organization_id), do: false
+
+  defp campaign_ownership_dynamic(%User{} = user, organization_id) do
+    case safe_trim(organization_id) do
+      nil ->
+        dynamic([e], e.created_by == ^user.id)
+
+      org_id ->
+        dynamic([e], e.created_by == ^user.id or e.organization_id == ^org_id)
+    end
+  end
+
+  defp upcoming_campaign_dynamic(now) do
+    start_of_today =
+      now
+      |> DateTime.to_date()
+      |> DateTime.new!(~T[00:00:00], "Etc/UTC")
+
+    dynamic(
+      [e],
+      (not is_nil(e.end_time) and e.end_time >= ^now) or
+        (is_nil(e.end_time) and not is_nil(e.start_time) and e.start_time >= ^start_of_today)
+    )
+  end
+
+  @doc """
   The definitive localized action compiler. Filters your polymorphic events engine
   by specific action categories and cross-checks tiered scope toggles against
   the viewer's physical home base parameters or geometric coordinates .

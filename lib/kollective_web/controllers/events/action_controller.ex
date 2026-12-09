@@ -4,6 +4,8 @@ defmodule KollectiveWeb.ActionController do
 
   alias Kollective.Events.Events
   alias Kollective.Events.Participant, as: EventParticipant
+  alias Kollective.Accounts.OrganizationMembership
+  alias Kollective.Accounts.User
   alias Kollective.Moderation.Moderation
   alias Kollective.Repo
   alias KollectiveWeb.{ChangesetJSON, EventJSON}
@@ -13,29 +15,87 @@ defmodule KollectiveWeb.ActionController do
 
   # GET /api/v1/actions (Feeds your "Organize Action" Dashboard Grid)
   # Supported params filter tab selections: ?category=protest&scope=local
+  # Voice composer: ?mine=true&upcoming=true&identity=personal|<org_id>
   def index(conn, params) do
-    actor =
-      if conn.assigns[:account_type] == :organization and conn.assigns[:current_organization] do
-        conn.assigns[:current_organization]
-      else
-        conn.assigns[:current_user]
-      end
+    if truthy_param?(params["mine"]) do
+      list_my_active_campaigns(conn, params)
+    else
+      actor =
+        if conn.assigns[:account_type] == :organization and conn.assigns[:current_organization] do
+          conn.assigns[:current_organization]
+        else
+          conn.assigns[:current_user]
+        end
 
-    category_tab = Map.get(params, "category", "all")
-    # "local", "state", "country", or "all"
-    scope_toggle = Map.get(params, "scope", "all")
+      category_tab = Map.get(params, "category", "all")
+      # "local", "state", "country", or "all"
+      scope_toggle = Map.get(params, "scope", "all")
 
-    # High-speed index driven lookup loop filters categories natively
-    actions = Events.list_collective_actions(actor, category_tab, scope_toggle)
-    hydrated_actions = attach_user_action_states(actions, actor)
+      # High-speed index driven lookup loop filters categories natively
+      actions = Events.list_collective_actions(actor, category_tab, scope_toggle)
+      hydrated_actions = attach_user_action_states(actions, actor)
 
-    conn
-    |> put_status(:ok)
-    |> json(%{
-      status: "success",
-      data: EventJSON.actions(hydrated_actions)
-    })
+      conn
+      |> put_status(:ok)
+      |> json(%{
+        status: "success",
+        data: EventJSON.actions(hydrated_actions)
+      })
+    end
   end
+
+  defp list_my_active_campaigns(conn, params) do
+    current_user = conn.assigns.current_user
+    identity = params["identity"] || params["organization_id"]
+    organization_id = normalize_org_identity(identity)
+
+    if organization_id && not organization_access?(current_user, organization_id) do
+      conn
+      |> put_status(:forbidden)
+      |> json(%{
+        error: "forbidden",
+        message: "You are not an approved member of this organization."
+      })
+    else
+      actions = Events.list_my_active_collective_actions(current_user, organization_id)
+      hydrated_actions = attach_user_action_states(actions, current_user)
+
+      conn
+      |> put_status(:ok)
+      |> json(%{
+        status: "success",
+        data: EventJSON.actions(hydrated_actions)
+      })
+    end
+  end
+
+  defp truthy_param?(value), do: value in [true, "true", "1", 1]
+
+  defp normalize_org_identity(nil), do: nil
+
+  defp normalize_org_identity(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      "personal" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp normalize_org_identity(_), do: nil
+
+  defp organization_access?(%User{id: user_id}, organization_id)
+       when is_binary(organization_id) do
+    String.trim(to_string(user_id)) == String.trim(organization_id) or
+      Repo.exists?(
+        from(m in OrganizationMembership,
+          where:
+            m.organization_id == ^organization_id and m.user_id == ^user_id and
+              m.status == :approved
+        )
+      )
+  end
+
+  defp organization_access?(_, _), do: false
 
   # GET /api/v1/actions/:id (Individual organize action details)
   def show(conn, %{"id" => id}) do
