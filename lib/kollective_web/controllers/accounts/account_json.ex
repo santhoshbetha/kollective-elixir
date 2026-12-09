@@ -106,12 +106,15 @@ defmodule KollectiveWeb.AccountJSON do
       header: cover,
       header_url: cover,
       cover_image: cover,
+      cover_image_url: cover,
+      banner: cover,
       created_at: Calendar.strftime(user.inserted_at, "%Y-%m-%dT%H:%M:%SZ"),
       email: user.email,
-      location: user.location,
+      location: human_location(user.location),
+      city: human_location(user.city_name),
       state: user.state,
       country: user.country,
-      city_name: user.city_name,
+      city_name: human_location(user.city_name),
       state_updated_at: user.state_updated_at,
       type: to_string(user.type || :citizen),
       badge_type: user.badge_type || "ClassicBlue",
@@ -195,7 +198,7 @@ defmodule KollectiveWeb.AccountJSON do
         state: user.state,
         state_updated_at: user.state_updated_at,
         county: user.county,
-        city_name: user.city_name,
+        city_name: human_location(user.city_name),
         district_l1_id: user.district_l1_id,
         district_l2_id: user.district_l2_id,
         district_l3_id: user.district_l3_id
@@ -284,7 +287,7 @@ defmodule KollectiveWeb.AccountJSON do
       badge_type: user.badge_type || "ClassicBlue",
       professional_credentials: Map.get(user, :professional_credentials),
       verified_title: Map.get(user, :verified_title),
-      city_name: Map.get(user, :city_name),
+      city_name: human_location(Map.get(user, :city_name)),
       state: Map.get(user, :state),
       country: Map.get(user, :country),
       district_l1_id: Map.get(user, :district_l1_id),
@@ -297,7 +300,8 @@ defmodule KollectiveWeb.AccountJSON do
       following: Map.get(relationship, :following, false),
       followed_by: Map.get(relationship, :followed_by, false),
       created_at: Calendar.strftime(user.inserted_at, "%Y-%m-%dT%H:%M:%SZ"),
-      location: user.location,
+      location: human_location(user.location),
+      city: human_location(Map.get(user, :city_name)),
       age:
         if(user.show_age || (reading_user && reading_user.id == user.id), do: user.age, else: nil)
     }
@@ -602,4 +606,25 @@ defmodule KollectiveWeb.AccountJSON do
   end
 
   defp append_cache_version(url, _), do: url
+
+  # Raw PostGIS WKT must never be surfaced as a city/location label.
+  defp human_location(value) when is_binary(value) do
+    trimmed = String.trim(value)
+
+    cond do
+      trimmed == "" ->
+        nil
+
+      Regex.match?(
+        ~r/^\s*(POINT|LINESTRING|POLYGON|MULTIPOINT|MULTILINESTRING|MULTIPOLYGON|GEOMETRYCOLLECTION)\s*\(/i,
+        trimmed
+      ) ->
+        nil
+
+      true ->
+        trimmed
+    end
+  end
+
+  defp human_location(_), do: nil
 end

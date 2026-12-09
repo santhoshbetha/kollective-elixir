@@ -146,6 +146,11 @@ defmodule KollectiveWeb.SessionControllerTest do
       assert profile["avatar"] =~ "https://cdn.kollective.social/avatars/alice.png?v="
       assert profile["header"] =~ "https://cdn.kollective.social/banners/alice_banner.png?v="
 
+      assert profile["cover_image_url"] =~
+               "https://cdn.kollective.social/banners/alice_banner.png?v="
+
+      assert profile["banner"] =~ "https://cdn.kollective.social/banners/alice_banner.png?v="
+
       # Verification Fields
       assert profile["is_verified"] == true
       fields = profile["fields"]

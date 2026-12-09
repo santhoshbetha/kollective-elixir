@@ -205,5 +205,25 @@ defmodule KollectiveWeb.ProfileControllerTest do
       assert conn.status == 422
       assert json_response(conn, 422)["status"] == "error"
     end
+
+    test "never serializes raw WKT location strings as city/location", %{conn: conn, user: user} do
+      updated =
+        user
+        |> Ecto.Changeset.change(%{
+          location: "POINT(-97.7431 30.2672)",
+          city_name: nil
+        })
+        |> Repo.update!()
+
+      response =
+        conn
+        |> get(~p"/api/v1/accounts/#{updated.username}")
+        |> json_response(200)
+
+      data = response["data"]
+      assert data["location"] == nil
+      assert data["city"] == nil
+      assert data["city_name"] == nil
+    end
   end
 end
