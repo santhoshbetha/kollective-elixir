@@ -119,10 +119,12 @@ defmodule KollectiveWeb.EventControllerTest do
   describe "geographic scope partitioning" do
     test "a user without a street address or constituencies gets an empty Local feed",
          %{conn: conn} do
+      # Reproduces the reported bug: `location`/`city_name` say "San Francisco"
+      # but no street address or district IDs were resolved.
       user =
         insert(:user,
-          state: "TX",
-          city_name: nil,
+          state: "Connecticut",
+          city_name: "San Francisco",
           street_address: nil,
           country: "US"
         )
@@ -134,9 +136,9 @@ defmodule KollectiveWeb.EventControllerTest do
         insert(:event,
           created_by: user.id,
           user: user,
-          title: "Local Without Address",
-          city_name: "Austin",
-          origin_state: "TX",
+          title: "San Francisco Local",
+          city_name: "San Francisco",
+          origin_state: "CA",
           origin_country: "US",
           target_scope: :local
         )
@@ -244,7 +246,7 @@ defmodule KollectiveWeb.EventControllerTest do
         insert(:user,
           state: "TX",
           city_name: "Austin",
-          street_address: "100 Congress Ave",
+          street_address: nil,
           country: "US",
           district_l1_id: district.id
         )

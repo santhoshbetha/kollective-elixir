@@ -2048,9 +2048,10 @@ defmodule Kollective.Events.Events do
   US users normally have Congressional + State Senate + State House districts;
   Indian users have MP + MLA constituencies.
 
-  Events whose geography is stored as a city name (`city_name`, used by seeds)
-  are matched case-insensitively, so seeded and form-created events behave the
-  same way. A user with no resolved geography gets an empty Local feed.
+  A real `street_address` (or at least one resolved district ID) is required.
+  Without one the Local feed is empty — `city_name`/`location` alone must never
+  widen it. City-level matching is only applied after a street address exists,
+  so seeded and form-created events behave the same way.
   """
   def filter_events_by_local_jurisdictions(query, %User{} = user) do
     from(e in query, where: ^local_scope_dynamic(user))
@@ -2122,53 +2123,69 @@ defmodule Kollective.Events.Events do
   defp non_local_dynamic(_), do: dynamic([e], true)
 
   defp local_conditions(%User{} = user) do
-    conditions = []
+    has_street_address = not is_nil(safe_trim(user.street_address))
 
-    conditions =
-      if user.city_id,
-        do: [dynamic([e], e.origin_city_id == ^user.city_id) | conditions],
-        else: conditions
+    has_district =
+      not is_nil(user.district_l1_id) or not is_nil(user.district_l2_id) or
+        not is_nil(user.district_l3_id)
 
-    conditions =
-      case safe_trim(user.city_name) do
-        nil ->
+    if has_street_address or has_district do
+      conditions = []
+
+      # City-level matching is only trustworthy after a real street address has
+      # been geocoded. A raw city/state string must not widen the Local feed.
+      conditions =
+        if has_street_address and user.city_id,
+          do: [dynamic([e], e.origin_city_id == ^user.city_id) | conditions],
+          else: conditions
+
+      conditions =
+        if has_street_address do
+          case safe_trim(user.city_name) do
+            nil ->
+              conditions
+
+            city ->
+              [
+                dynamic(
+                  [e],
+                  fragment("LOWER(TRIM(?))", e.city_name) == ^String.downcase(city)
+                )
+                | conditions
+              ]
+          end
+        else
           conditions
+        end
 
-        city ->
-          [
-            dynamic(
-              [e],
-              fragment("LOWER(TRIM(?))", e.city_name) == ^String.downcase(city)
-            )
+      conditions =
+        if user.district_l1_id,
+          do: [
+            dynamic([e], e.origin_district_l1 == ^to_string(user.district_l1_id))
             | conditions
-          ]
-      end
+          ],
+          else: conditions
 
-    conditions =
-      if user.district_l1_id,
-        do: [
-          dynamic([e], e.origin_district_l1 == ^to_string(user.district_l1_id))
-          | conditions
-        ],
-        else: conditions
+      conditions =
+        if user.district_l2_id,
+          do: [
+            dynamic([e], e.origin_district_l2 == ^to_string(user.district_l2_id))
+            | conditions
+          ],
+          else: conditions
 
-    conditions =
-      if user.district_l2_id,
-        do: [
-          dynamic([e], e.origin_district_l2 == ^to_string(user.district_l2_id))
-          | conditions
-        ],
-        else: conditions
+      conditions =
+        if user.district_l3_id,
+          do: [
+            dynamic([e], e.origin_district_l3 == ^to_string(user.district_l3_id))
+            | conditions
+          ],
+          else: conditions
 
-    conditions =
-      if user.district_l3_id,
-        do: [
-          dynamic([e], e.origin_district_l3 == ^to_string(user.district_l3_id))
-          | conditions
-        ],
-        else: conditions
-
-    conditions
+      conditions
+    else
+      []
+    end
   end
 
   defp local_conditions(_), do: []
