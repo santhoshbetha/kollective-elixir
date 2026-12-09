@@ -116,6 +116,164 @@ defmodule KollectiveWeb.EventControllerTest do
     end
   end
 
+  describe "geographic scope partitioning" do
+    test "a user without a street address or constituencies gets an empty Local feed",
+         %{conn: conn} do
+      user =
+        insert(:user,
+          state: "TX",
+          city_name: nil,
+          street_address: nil,
+          country: "US"
+        )
+
+      conn = assign(conn, :current_user, user)
+      conn = assign(conn, :current_scope, %{user: user})
+
+      _event =
+        insert(:event,
+          created_by: user.id,
+          user: user,
+          title: "Local Without Address",
+          city_name: "Austin",
+          origin_state: "TX",
+          origin_country: "US",
+          target_scope: :local
+        )
+
+      response = conn |> get("/api/v1/events?scope=local") |> json_response(200)
+      assert response["data"] == []
+    end
+
+    test "Local, State, and National partition country events with zero overlap",
+         %{conn: conn} do
+      user =
+        insert(:user,
+          state: "TX",
+          city_name: "Austin",
+          street_address: "100 Congress Ave",
+          country: "US"
+        )
+
+      conn =
+        conn
+        |> assign(:current_user, user)
+        |> assign(:current_scope, %{user: user})
+
+      _local =
+        insert(:event,
+          created_by: user.id,
+          user: user,
+          title: "Local Austin",
+          city_name: "Austin",
+          origin_state: "TX",
+          origin_country: "US",
+          target_scope: :local
+        )
+
+      _state =
+        insert(:event,
+          created_by: user.id,
+          user: user,
+          title: "State Dallas",
+          city_name: "Dallas",
+          origin_state: "Texas",
+          origin_country: "US",
+          target_scope: :state
+        )
+
+      _national =
+        insert(:event,
+          created_by: user.id,
+          user: user,
+          title: "National Miami",
+          city_name: "Miami",
+          origin_state: "FL",
+          origin_country: "US",
+          target_scope: :country
+        )
+
+      _world =
+        insert(:event,
+          created_by: user.id,
+          user: user,
+          title: "World London",
+          city_name: "London",
+          origin_state: "England",
+          origin_country: "GB",
+          target_scope: :world
+        )
+
+      titles = fn scope ->
+        conn
+        |> get("/api/v1/events?scope=#{scope}")
+        |> json_response(200)
+        |> Map.fetch!("data")
+        |> Enum.map(& &1["title"])
+        |> Enum.sort()
+      end
+
+      local = titles.("local")
+      state = titles.("state")
+      national = titles.("national")
+      all = titles.("all")
+
+      assert local == ["Local Austin"]
+      assert state == ["State Dallas"]
+      assert national == ["National Miami"]
+
+      # All includes every tier, including events outside the user's country.
+      assert all == ["Local Austin", "National Miami", "State Dallas", "World London"]
+
+      # Local + State + National exactly cover the user's country, with no
+      # duplicates and no event falling through a gap.
+      country_events = Enum.sort(local ++ state ++ national)
+      assert country_events == ["Local Austin", "National Miami", "State Dallas"]
+      assert length(country_events) == length(Enum.uniq(country_events))
+      assert MapSet.disjoint?(MapSet.new(local), MapSet.new(state))
+      assert MapSet.disjoint?(MapSet.new(state), MapSet.new(national))
+      assert MapSet.disjoint?(MapSet.new(local), MapSet.new(national))
+    end
+
+    test "a matching legislative constituency counts as Local even outside the city",
+         %{conn: conn} do
+      district =
+        insert(:political_district, level: 2, state: "TX", country: "US")
+
+      user =
+        insert(:user,
+          state: "TX",
+          city_name: "Austin",
+          street_address: "100 Congress Ave",
+          country: "US",
+          district_l1_id: district.id
+        )
+
+      conn =
+        conn
+        |> assign(:current_user, user)
+        |> assign(:current_scope, %{user: user})
+
+      _constituency =
+        insert(:event,
+          created_by: user.id,
+          user: user,
+          title: "Constituency Town Hall",
+          city_name: "Round Rock",
+          origin_state: "TX",
+          origin_country: "US",
+          origin_district_l1: to_string(district.id),
+          target_scope: :state
+        )
+
+      response = conn |> get("/api/v1/events?scope=local") |> json_response(200)
+      assert Enum.map(response["data"], & &1["title"]) == ["Constituency Town Hall"]
+
+      state_response = conn |> get("/api/v1/events?scope=state") |> json_response(200)
+      refute "Constituency Town Hall" in Enum.map(state_response["data"], & &1["title"])
+    end
+  end
+
   describe "show/2" do
     test "injects user RSVP state metadata", %{conn: conn, user: user} do
       event =

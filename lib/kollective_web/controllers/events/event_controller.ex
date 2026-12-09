@@ -21,12 +21,10 @@ defmodule KollectiveWeb.EventController do
     # 1. Build base visibility query scope matching user authorization context
     base_query = Events.list_visible_events_query(user)
 
-    base_query =
-      if params["scope"] == "local",
-        do: Events.filter_events_by_local_jurisdictions(base_query, user),
-        else: base_query
+    # 2. Apply the exclusive geographic tier (local / state / national).
+    base_query = Events.filter_events_by_scope(base_query, user, params["scope"])
 
-    # 2. Dynamically apply cursor filtering and page sizing constraints
+    # 3. Dynamically apply cursor filtering and page sizing constraints
     paginated_query =
       base_query
       |> Events.apply_cursor_pagination_events(cursor, limit)

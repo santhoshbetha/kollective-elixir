@@ -23,6 +23,75 @@ defmodule Kollective.Events.Events do
   alias Kollective.Locations.Locations
   alias Kollective.Locations.StateGate
 
+  # Canonical US state code <-> full name map used to make geographic scope
+  # comparisons deterministic ("TX" and "Texas" are the same place).
+  @us_state_names %{
+    "AL" => "Alabama",
+    "AK" => "Alaska",
+    "AZ" => "Arizona",
+    "AR" => "Arkansas",
+    "CA" => "California",
+    "CO" => "Colorado",
+    "CT" => "Connecticut",
+    "DE" => "Delaware",
+    "FL" => "Florida",
+    "GA" => "Georgia",
+    "HI" => "Hawaii",
+    "ID" => "Idaho",
+    "IL" => "Illinois",
+    "IN" => "Indiana",
+    "IA" => "Iowa",
+    "KS" => "Kansas",
+    "KY" => "Kentucky",
+    "LA" => "Louisiana",
+    "ME" => "Maine",
+    "MD" => "Maryland",
+    "MA" => "Massachusetts",
+    "MI" => "Michigan",
+    "MN" => "Minnesota",
+    "MS" => "Mississippi",
+    "MO" => "Missouri",
+    "MT" => "Montana",
+    "NE" => "Nebraska",
+    "NV" => "Nevada",
+    "NH" => "New Hampshire",
+    "NJ" => "New Jersey",
+    "NM" => "New Mexico",
+    "NY" => "New York",
+    "NC" => "North Carolina",
+    "ND" => "North Dakota",
+    "OH" => "Ohio",
+    "OK" => "Oklahoma",
+    "OR" => "Oregon",
+    "PA" => "Pennsylvania",
+    "RI" => "Rhode Island",
+    "SC" => "South Carolina",
+    "SD" => "South Dakota",
+    "TN" => "Tennessee",
+    "TX" => "Texas",
+    "UT" => "Utah",
+    "VT" => "Vermont",
+    "VA" => "Virginia",
+    "WA" => "Washington",
+    "WV" => "West Virginia",
+    "WI" => "Wisconsin",
+    "WY" => "Wyoming",
+    "DC" => "District of Columbia"
+  }
+
+  @country_aliases %{
+    "US" => [
+      "US",
+      "USA",
+      "U.S.",
+      "U.S.A.",
+      "UNITED STATES",
+      "UNITED STATES OF AMERICA",
+      "AMERICA"
+    ],
+    "IN" => ["IN", "IND", "INDIA", "REPUBLIC OF INDIA", "BHARAT"]
+  }
+
   # alias Kollective.External.GeoapifyService
   # alias Kollective.External.CivicService
 
@@ -1901,12 +1970,158 @@ defmodule Kollective.Events.Events do
   end
 
   @doc """
+  Normalizes a state code or full name to an uppercase 2-letter code.
+
+  `" TX "`, `"tx"`, and `"Texas"` all normalize to `"TX"`. Unknown values are
+  returned uppercased so non-US regions still compare deterministically.
+  """
+  def normalize_state_code(value) when is_binary(value) do
+    clean = value |> String.trim() |> String.upcase()
+
+    cond do
+      clean == "" ->
+        nil
+
+      Map.has_key?(@us_state_names, clean) ->
+        clean
+
+      true ->
+        Enum.find_value(@us_state_names, clean, fn {code, name} ->
+          if String.upcase(name) == clean, do: code
+        end)
+    end
+  end
+
+  def normalize_state_code(_), do: nil
+
+  @doc """
+  Returns every persisted spelling that should be treated as the given state,
+  e.g. `"Texas"` yields `["TX", "TEXAS"]`.
+  """
+  def state_tokens(value) when is_binary(value) do
+    case normalize_state_code(value) do
+      nil ->
+        []
+
+      code ->
+        [
+          code,
+          value |> String.trim() |> String.upcase(),
+          @us_state_names |> Map.get(code) |> then(&(&1 && String.upcase(&1)))
+        ]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.uniq()
+    end
+  end
+
+  def state_tokens(_), do: []
+
+  @doc """
+  Returns every persisted spelling that should be treated as the given country,
+  e.g. `"USA"` yields `["US", "USA", "UNITED STATES", ...]`.
+  """
+  def country_tokens(value) when is_binary(value) do
+    clean = value |> String.trim() |> String.upcase()
+
+    cond do
+      clean == "" ->
+        ["US"]
+
+      Map.has_key?(@country_aliases, clean) ->
+        Enum.uniq([clean | Map.fetch!(@country_aliases, clean)])
+
+      true ->
+        case Enum.find(@country_aliases, fn {code, aliases} ->
+               clean in aliases or clean == code
+             end) do
+          {code, aliases} -> Enum.uniq([code | aliases])
+          nil -> [clean]
+        end
+    end
+  end
+
+  def country_tokens(_), do: ["US"]
+
+  @doc """
   Restricts an events query to the user's multi-constituency local footprint:
   any assigned federal/state districts OR the user's city.
   US users normally have Congressional + State Senate + State House districts;
   Indian users have MP + MLA constituencies.
+
+  Events whose geography is stored as a city name (`city_name`, used by seeds)
+  are matched case-insensitively, so seeded and form-created events behave the
+  same way. A user with no resolved geography gets an empty Local feed.
   """
   def filter_events_by_local_jurisdictions(query, %User{} = user) do
+    from(e in query, where: ^local_scope_dynamic(user))
+  end
+
+  def filter_events_by_local_jurisdictions(query, _user), do: query
+
+  @doc """
+  Restricts an events query to the user's state, excluding anything that is
+  already part of the user's Local footprint, so State and Local never overlap.
+  """
+  def filter_events_by_state_scope(query, %User{} = user) do
+    case state_scope_dynamic(user) do
+      nil ->
+        from(e in query, where: false)
+
+      state_dynamic ->
+        from(e in query, where: ^state_dynamic, where: ^non_local_dynamic(user))
+    end
+  end
+
+  def filter_events_by_state_scope(query, _user), do: query
+
+  @doc """
+  Restricts an events query to the user's country, excluding every event in
+  the user's own state, so National is the "rest of the country" tier.
+  """
+  def filter_events_by_national_scope(query, %User{} = user) do
+    country_dynamic = country_scope_dynamic(user)
+
+    from(e in query, where: ^country_dynamic, where: ^non_state_dynamic(user))
+  end
+
+  def filter_events_by_national_scope(query, _user), do: query
+
+  @doc """
+  Single entry point used by the controller to apply the exclusive geographic
+  tier: `all` (no filter), `local`, `state`, or `national`.
+  """
+  def filter_events_by_scope(query, user, scope) do
+    case scope && to_string(scope) do
+      "local" -> filter_events_by_local_jurisdictions(query, user)
+      "state" -> filter_events_by_state_scope(query, user)
+      "national" -> filter_events_by_national_scope(query, user)
+      _ -> query
+    end
+  end
+
+  defp local_scope_dynamic(%User{} = user) do
+    case local_conditions(user) do
+      [] ->
+        dynamic([e], false)
+
+      conditions ->
+        Enum.reduce(conditions, fn cond_expr, acc -> dynamic([e], ^cond_expr or ^acc) end)
+    end
+  end
+
+  defp local_scope_dynamic(_), do: dynamic([e], false)
+
+  defp non_local_dynamic(%User{} = user) do
+    user
+    |> local_conditions()
+    |> Enum.reduce(dynamic([e], true), fn cond_expr, acc ->
+      dynamic([e], ^acc and not (^cond_expr))
+    end)
+  end
+
+  defp non_local_dynamic(_), do: dynamic([e], true)
+
+  defp local_conditions(%User{} = user) do
     conditions = []
 
     conditions =
@@ -1915,31 +2130,91 @@ defmodule Kollective.Events.Events do
         else: conditions
 
     conditions =
+      case safe_trim(user.city_name) do
+        nil ->
+          conditions
+
+        city ->
+          [
+            dynamic(
+              [e],
+              fragment("LOWER(TRIM(?))", e.city_name) == ^String.downcase(city)
+            )
+            | conditions
+          ]
+      end
+
+    conditions =
       if user.district_l1_id,
-        do: [dynamic([e], e.origin_district_l1 == ^user.district_l1_id) | conditions],
+        do: [
+          dynamic([e], e.origin_district_l1 == ^to_string(user.district_l1_id))
+          | conditions
+        ],
         else: conditions
 
     conditions =
       if user.district_l2_id,
-        do: [dynamic([e], e.origin_district_l2 == ^user.district_l2_id) | conditions],
+        do: [
+          dynamic([e], e.origin_district_l2 == ^to_string(user.district_l2_id))
+          | conditions
+        ],
         else: conditions
 
     conditions =
       if user.district_l3_id,
-        do: [dynamic([e], e.origin_district_l3 == ^user.district_l3_id) | conditions],
+        do: [
+          dynamic([e], e.origin_district_l3 == ^to_string(user.district_l3_id))
+          | conditions
+        ],
         else: conditions
 
-    if conditions == [] do
-      from(e in query, where: false)
-    else
-      or_conditions =
-        Enum.reduce(conditions, fn cond_expr, acc -> dynamic([e], ^cond_expr or ^acc) end)
+    conditions
+  end
 
-      from(e in query, where: ^or_conditions)
+  defp local_conditions(_), do: []
+
+  defp state_scope_dynamic(%User{} = user) do
+    state = safe_trim(user.state) || safe_trim(Map.get(user, :origin_state))
+
+    case state do
+      nil ->
+        nil
+
+      value ->
+        tokens = state_tokens(value)
+        dynamic([e], fragment("UPPER(TRIM(?))", e.origin_state) in ^tokens)
     end
   end
 
-  def filter_events_by_local_jurisdictions(query, _user), do: query
+  defp state_scope_dynamic(_), do: nil
+
+  defp non_state_dynamic(%User{} = user) do
+    case state_scope_dynamic(user) do
+      nil -> dynamic([e], true)
+      state_dynamic -> dynamic([e], not (^state_dynamic))
+    end
+  end
+
+  defp non_state_dynamic(_), do: dynamic([e], true)
+
+  defp country_scope_dynamic(%User{} = user) do
+    tokens = country_tokens(safe_trim(user.country) || "US")
+    dynamic([e], fragment("UPPER(TRIM(?))", e.origin_country) in ^tokens)
+  end
+
+  defp country_scope_dynamic(_) do
+    tokens = country_tokens("US")
+    dynamic([e], fragment("UPPER(TRIM(?))", e.origin_country) in ^tokens)
+  end
+
+  defp safe_trim(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp safe_trim(_), do: nil
 
   @doc """
   Filters published events by selected date string, distance radius in miles, or state.
@@ -1947,10 +2222,7 @@ defmodule Kollective.Events.Events do
   def list_events_filtered(user, params \\ %{}) do
     query = list_visible_events_query(user)
 
-    query =
-      if params["scope"] == "local",
-        do: filter_events_by_local_jurisdictions(query, user),
-        else: query
+    query = filter_events_by_scope(query, user, params["scope"])
 
     parse_float = fn
       val when is_number(val) ->

@@ -81,6 +81,11 @@ defmodule KollectiveWeb.PoliticalDistrictJSON do
   def data(%Ecto.Association.NotLoaded{}), do: nil
   def data(nil), do: nil
 
+  # Events persist district identifiers as strings rather than associations.
+  # Keep the serializer safe by returning a minimal id payload instead of
+  # crashing on a raw binary.
+  def data(id) when is_binary(id), do: %{id: id}
+
   def data(district) do
     %{
       id: district.id,
