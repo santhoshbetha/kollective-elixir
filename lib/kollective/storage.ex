@@ -79,6 +79,17 @@ defmodule Kollective.Storage do
   end
 
   @doc """
+  Whether media uploads must hard-fail when R2 persistence fails.
+
+  Production fails closed so an ephemeral local copy can never masquerade as
+  durable storage. Development/test fall back to the local media directory so
+  a bad/rotated R2 credential does not block profile editing.
+  """
+  def r2_strict? do
+    System.get_env("MEDIA_STRICT_R2") == "true" or Mix.env() == :prod
+  end
+
+  @doc """
   Directory used for local media persistence in dev. Override with
   `MEDIA_LOCAL_DIR` so containers can point at a persistent volume instead of
   the ephemeral release priv directory.

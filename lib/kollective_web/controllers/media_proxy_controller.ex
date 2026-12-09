@@ -39,15 +39,34 @@ defmodule KollectiveWeb.MediaProxyController do
 
           {:error, reason} ->
             require Logger
+
             Logger.error("MediaProxy: R2 persistence failed for #{clean_key}: #{inspect(reason)}")
 
-            conn
-            |> put_status(:bad_gateway)
-            |> json(%{
-              error: "media_persistence_failed",
-              message:
-                "The upload could not be persisted to durable object storage. Please retry."
-            })
+            if Kollective.Storage.r2_strict?() do
+              conn
+              |> put_status(:bad_gateway)
+              |> json(%{
+                error: "media_persistence_failed",
+                message:
+                  "The upload could not be persisted to durable object storage. Please retry."
+              })
+            else
+              # Dev/test: keep the upload usable from the local media directory
+              # while the R2 credential/config issue is corrected.
+              Logger.warning(
+                "MediaProxy: serving #{clean_key} from local storage in #{Mix.env()} " <>
+                  "because R2 persistence failed."
+              )
+
+              conn
+              |> put_status(:ok)
+              |> json(%{
+                status: "ok",
+                key: key,
+                size: byte_size(final_body),
+                storage: "local"
+              })
+            end
         end
 
       {:error, reason} ->
