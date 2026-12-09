@@ -1,9 +1,7 @@
 defmodule Kollective.Workers.UserMediaOptimizer do
   use Oban.Worker, queue: :media, max_attempts: 3
 
-  # import Ecto.Query
   alias Kollective.Repo
-  # Adjust namespace to match your local account files directory
   alias Kollective.Accounts.User
 
   @impl Oban.Worker
@@ -18,11 +16,22 @@ defmodule Kollective.Workers.UserMediaOptimizer do
   end
 
   # ─── AVATAR COMPRESSION PROCESSING SUITE ───
-  defp process_avatar(%User{avatar_url: url} = user) when url in [nil, "", "/default-avatar.jpg"],
-    do: :ok
+  # Uploads are optimized by MediaProxyController before this job could run.
+  # Never re-encode an already-persisted URL: doing so used to replace the
+  # permanent CDN/proxy URL with an unreachable Waffle S3 URL, causing avatars
+  # to disappear after a short delay.
+  defp process_avatar(%User{avatar_url: avatar_url} = user) do
+    case asset_file_name(avatar_url) do
+      file_name when is_binary(file_name) and file_name != "" ->
+        if permanent_media_url?(file_name), do: :ok, else: do_process_avatar(user, file_name)
 
-  defp process_avatar(%User{avatar_url: input_url} = user) do
-    optimized_path = "/tmp/avatar_opt_\#{user.id}.jpg"
+      _ ->
+        :ok
+    end
+  end
+
+  defp do_process_avatar(%User{} = user, input_url) do
+    optimized_path = "/tmp/avatar_opt_#{user.id}.jpg"
 
     try do
       with {:ok, %{status: 200, body: raw_bytes}} <- Req.get(input_url),
@@ -32,7 +41,10 @@ defmodule Kollective.Workers.UserMediaOptimizer do
              Kollective.Media.UserAvatar.store(
                {%{path: optimized_path, filename: "avatar.jpg"}, user}
              ) do
-        final_cdn_url = Kollective.Media.UserAvatar.url({processed_filename, user}, :original)
+        final_cdn_url =
+          processed_filename
+          |> then(&Kollective.Media.UserAvatar.url({&1, user}, :original))
+          |> Kollective.Storage.permanent_media_url()
 
         user
         |> Ecto.Changeset.change(%{avatar_url: final_cdn_url})
@@ -40,7 +52,7 @@ defmodule Kollective.Workers.UserMediaOptimizer do
 
         :ok
       else
-        error -> {:error, "Avatar asset compression exception: \#{inspect(error)}"}
+        error -> {:error, "Avatar asset compression exception: #{inspect(error)}"}
       end
     after
       File.rm(optimized_path)
@@ -48,12 +60,18 @@ defmodule Kollective.Workers.UserMediaOptimizer do
   end
 
   # ─── COVER BANNER COMPRESSION PROCESSING SUITE ───
-  defp process_cover(%User{cover_image_url: url} = user)
-       when url in [nil, "", "/default-banner-bg.jpg"],
-       do: :ok
+  defp process_cover(%User{cover_image_url: cover_image_url} = user) do
+    case asset_file_name(cover_image_url) do
+      file_name when is_binary(file_name) and file_name != "" ->
+        if permanent_media_url?(file_name), do: :ok, else: do_process_cover(user, file_name)
 
-  defp process_cover(%User{cover_image_url: input_url} = user) do
-    optimized_path = "/tmp/cover_opt_\#{user.id}.jpg"
+      _ ->
+        :ok
+    end
+  end
+
+  defp do_process_cover(%User{} = user, input_url) do
+    optimized_path = "/tmp/cover_opt_#{user.id}.jpg"
 
     try do
       with {:ok, %{status: 200, body: raw_bytes}} <- Req.get(input_url),
@@ -63,7 +81,10 @@ defmodule Kollective.Workers.UserMediaOptimizer do
              Kollective.Media.UserCover.store(
                {%{path: optimized_path, filename: "cover.jpg"}, user}
              ) do
-        final_cdn_url = Kollective.Media.UserCover.url({processed_filename, user}, :original)
+        final_cdn_url =
+          processed_filename
+          |> then(&Kollective.Media.UserCover.url({&1, user}, :original))
+          |> Kollective.Storage.permanent_media_url()
 
         user
         |> Ecto.Changeset.change(%{cover_image_url: final_cdn_url})
@@ -71,14 +92,22 @@ defmodule Kollective.Workers.UserMediaOptimizer do
 
         :ok
       else
-        error -> {:error, "Cover asset compression exception: \#{inspect(error)}"}
+        error -> {:error, "Cover asset compression exception: #{inspect(error)}"}
       end
     after
       File.rm(optimized_path)
     end
   end
 
-  # ⚙️ ImageMagick Transformation Call Loops
+  defp asset_file_name(%{file_name: file_name}), do: file_name
+  defp asset_file_name(file_name) when is_binary(file_name), do: file_name
+  defp asset_file_name(_), do: nil
+
+  defp permanent_media_url?(value) when is_binary(value) do
+    String.starts_with?(value, ["http://", "https://", "/"])
+  end
+
+  # 🚀 ImageMagick Transformation Call Loops
   defp compress_avatar_file(path) do
     try do
       import Mogrify

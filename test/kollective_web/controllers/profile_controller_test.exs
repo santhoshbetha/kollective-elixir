@@ -161,6 +161,128 @@ defmodule KollectiveWeb.ProfileControllerTest do
     end
   end
 
+  describe "profile media persistence" do
+    setup %{conn: conn, user: user} do
+      token = Kollective.Accounts.Accounts.generate_user_session_token(user)
+
+      authenticated_conn =
+        conn
+        |> put_req_header("accept", "application/json")
+        |> put_req_header("authorization", "Bearer #{token}")
+
+      {:ok, conn: authenticated_conn, user: user}
+    end
+
+    test "keeps permanent avatar/banner URLs across /me, /users/:id and text-only saves", %{
+      conn: conn,
+      user: user
+    } do
+      avatar_response =
+        conn
+        |> get(~p"/api/v1/profile/media/presign", %{
+          "filename" => "avatar.png",
+          "type" => "avatar",
+          "content_type" => "image/png"
+        })
+        |> json_response(200)
+
+      banner_response =
+        conn
+        |> get(~p"/api/v1/profile/media/presign", %{
+          "filename" => "banner.png",
+          "type" => "banner",
+          "content_type" => "image/png"
+        })
+        |> json_response(200)
+
+      avatar_url = avatar_response["final_asset_url"]
+      banner_url = banner_response["final_asset_url"]
+
+      assert is_binary(avatar_url)
+      assert is_binary(banner_url)
+      assert avatar_url =~ "/profiles/#{user.id}/avatar/"
+      assert banner_url =~ "/profiles/#{user.id}/banner/"
+      refute avatar_url =~ "X-Amz"
+      refute banner_url =~ "X-Amz"
+      refute avatar_url =~ "Signature"
+      refute banner_url =~ "Signature"
+
+      conn
+      |> put(~p"/api/v1/profile", %{
+        "user" => %{"avatar_url" => avatar_url, "cover_image_url" => banner_url}
+      })
+      |> json_response(200)
+
+      stored = Repo.get!(User, user.id)
+      assert stored.avatar_url.file_name == avatar_url
+      assert stored.cover_image_url.file_name == banner_url
+
+      # Public account lookup by handle
+      account = conn |> get(~p"/api/v1/accounts/#{user.username}") |> json_response(200)
+      assert account["data"]["avatar_url"] |> String.split("?") |> hd() == avatar_url
+      assert account["data"]["header_url"] |> String.split("?") |> hd() == banner_url
+
+      # Public account lookup by ULID
+      by_id = conn |> get(~p"/api/v1/users/#{user.id}") |> json_response(200)
+      assert by_id["data"]["avatar_url"] |> String.split("?") |> hd() == avatar_url
+      assert by_id["data"]["cover_image_url"] |> String.split("?") |> hd() == banner_url
+
+      # Authenticated /me hydration
+      me = conn |> get(~p"/api/v1/me") |> json_response(200)
+      assert me["data"]["avatar_url"] |> String.split("?") |> hd() == avatar_url
+      assert me["data"]["cover_image_url"] |> String.split("?") |> hd() == banner_url
+      assert me["data"]["header_url"] |> String.split("?") |> hd() == banner_url
+
+      # A text-only save must never clear the existing media columns
+      conn
+      |> put(~p"/api/v1/profile", %{
+        "user" => %{"display_name" => "Updated Citizen", "bio" => "New bio only."}
+      })
+      |> json_response(200)
+
+      stored_after = Repo.get!(User, user.id)
+      assert stored_after.avatar_url.file_name == avatar_url
+      assert stored_after.cover_image_url.file_name == banner_url
+
+      me_after = conn |> get(~p"/api/v1/me") |> json_response(200)
+      assert me_after["data"]["avatar_url"] |> String.split("?") |> hd() == avatar_url
+      assert me_after["data"]["cover_image_url"] |> String.split("?") |> hd() == banner_url
+    end
+
+    test "strips expiring X-Amz signature parameters from submitted media URLs", %{
+      conn: conn,
+      user: user
+    } do
+      signed_avatar =
+        "https://example-account.r2.cloudflarestorage.com/kollective/profiles/#{user.id}/avatar/signed.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=3600&X-Amz-Signature=deadbeef"
+
+      signed_banner =
+        "https://example-account.r2.cloudflarestorage.com/kollective/profiles/#{user.id}/banner/signed.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=3600&X-Amz-Signature=cafebabe"
+
+      conn
+      |> put(~p"/api/v1/profile", %{
+        "user" => %{"avatar_url" => signed_avatar, "cover_image_url" => signed_banner}
+      })
+      |> json_response(200)
+
+      stored = Repo.get!(User, user.id)
+      assert stored.avatar_url.file_name =~ "/profiles/#{user.id}/avatar/signed.jpg"
+      assert stored.cover_image_url.file_name =~ "/profiles/#{user.id}/banner/signed.jpg"
+      refute stored.avatar_url.file_name =~ "X-Amz"
+      refute stored.cover_image_url.file_name =~ "X-Amz"
+      refute stored.avatar_url.file_name =~ "Signature"
+      refute stored.cover_image_url.file_name =~ "Signature"
+
+      account = conn |> get(~p"/api/v1/accounts/#{user.username}") |> json_response(200)
+      refute account["data"]["avatar_url"] =~ "X-Amz"
+      refute account["data"]["header_url"] =~ "X-Amz"
+
+      me = conn |> get(~p"/api/v1/me") |> json_response(200)
+      refute me["data"]["avatar_url"] =~ "X-Amz"
+      refute me["data"]["cover_image_url"] =~ "X-Amz"
+    end
+  end
+
   describe "PUT /api/v1/profile" do
     setup %{conn: conn, user: user} do
       authenticated_conn =

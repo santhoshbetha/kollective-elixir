@@ -332,6 +332,7 @@ defmodule KollectiveWeb.Router do
 
     # 👤 Account Profiles & Profile Timeline Posts (Optional Auth)
     get("/accounts/:username_or_id", ProfileController, :show)
+    get("/users/:username_or_id", ProfileController, :show)
     get("/accounts/:username_or_id/posts", ProfileController, :user_posts)
     get("/accounts/:username_or_id/statuses", ProfileController, :user_posts)
     get("/accounts/:username_or_id/followers", ProfileController, :followers)

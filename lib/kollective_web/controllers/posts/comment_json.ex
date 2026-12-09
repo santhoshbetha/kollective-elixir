@@ -66,7 +66,9 @@ defmodule KollectiveWeb.CommentJSON do
       id: to_string(Map.get(user, :id)),
       username: Map.get(user, :username),
       name: Map.get(user, :display_name) || Map.get(user, :name) || Map.get(user, :username),
-      avatar_url: Map.get(user, :avatar_url) || "/default-avatar.jpg",
+      avatar_url:
+        Kollective.Storage.permanent_media_url(Map.get(user, :avatar_url)) ||
+          "/default-avatar.jpg",
       type: to_string(Map.get(user, :type) || :citizen),
       badge_type: Map.get(user, :badge_type),
       city_name: Map.get(user, :city_name),

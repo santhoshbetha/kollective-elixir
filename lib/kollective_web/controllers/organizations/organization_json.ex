@@ -72,8 +72,10 @@ defmodule KollectiveWeb.OrganizationJSON do
         bio: org.bio,
         website: org.official_website,
         official_website: org.official_website,
-        avatar_url: org.avatar_url,
-        cover_image_url: org.cover_image_url
+        avatar_url: KollectiveWeb.AccountJSON.resolve_avatar(org),
+        cover_image_url: KollectiveWeb.AccountJSON.resolve_cover(org),
+        banner: KollectiveWeb.AccountJSON.resolve_cover(org),
+        header_url: KollectiveWeb.AccountJSON.resolve_cover(org)
       }
     }
   end
@@ -103,7 +105,10 @@ defmodule KollectiveWeb.OrganizationJSON do
       id: to_string(org.id),
       username: org.username,
       display_name: org.display_name,
-      avatar_url: org.avatar_url,
+      avatar_url: KollectiveWeb.AccountJSON.resolve_avatar(org),
+      cover_image_url: KollectiveWeb.AccountJSON.resolve_cover(org),
+      banner: KollectiveWeb.AccountJSON.resolve_cover(org),
+      header_url: KollectiveWeb.AccountJSON.resolve_cover(org),
       bio: org.bio,
       type: org.type,
       inserted_at: format_datetime(org.inserted_at)
@@ -115,7 +120,7 @@ defmodule KollectiveWeb.OrganizationJSON do
       id: to_string(Map.get(org, :id)),
       username: Map.get(org, :username),
       display_name: Map.get(org, :display_name),
-      avatar_url: Map.get(org, :avatar_url),
+      avatar_url: Kollective.Storage.permanent_media_url(Map.get(org, :avatar_url)),
       bio: Map.get(org, :bio),
       type: Map.get(org, :type),
       inserted_at: format_datetime(Map.get(org, :inserted_at))

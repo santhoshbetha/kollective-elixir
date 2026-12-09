@@ -231,6 +231,11 @@ defmodule KollectiveWeb.AccountJSON do
               handle: "@#{org.username}",
               avatar: avatar,
               avatar_url: avatar,
+              cover_image: resolve_cover(org),
+              cover_image_url: resolve_cover(org),
+              banner: resolve_cover(org),
+              header: resolve_cover(org),
+              header_url: resolve_cover(org),
               badge_type: to_string(org.badge_type || "organization"),
               bio: org.bio || ""
             }
@@ -586,19 +591,23 @@ defmodule KollectiveWeb.AccountJSON do
   defp district_name(%Ecto.Association.NotLoaded{}), do: nil
   defp district_name(dist), do: dist.name || dist.type_label
 
-  def resolve_avatar(%{avatar_url: avatar_url} = user) when not is_nil(avatar_url) do
-    url = Kollective.Media.UserAvatar.url({avatar_url, user}, :original)
+  def resolve_avatar(%{avatar_url: avatar_url} = user) do
+    url = avatar_url |> asset_file_name() |> Kollective.Storage.permanent_media_url()
     if invalid_asset_url?(url), do: nil, else: append_cache_version(url, user)
   end
 
   def resolve_avatar(_), do: nil
 
-  defp resolve_cover(%{cover_image_url: cover_url} = user) when not is_nil(cover_url) do
-    url = Kollective.Media.UserCover.url({cover_url, user}, :original)
+  def resolve_cover(%{cover_image_url: cover_url} = user) do
+    url = cover_url |> asset_file_name() |> Kollective.Storage.permanent_media_url()
     if invalid_asset_url?(url), do: nil, else: append_cache_version(url, user)
   end
 
-  defp resolve_cover(_), do: nil
+  def resolve_cover(_), do: nil
+
+  defp asset_file_name(%{file_name: file_name}), do: file_name
+  defp asset_file_name(file_name) when is_binary(file_name), do: file_name
+  defp asset_file_name(_), do: nil
 
   defp invalid_asset_url?(nil), do: true
 

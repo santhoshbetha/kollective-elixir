@@ -64,9 +64,7 @@ defmodule KollectiveWeb.ConversationJSON do
         case user do
           %Kollective.Accounts.User{} ->
             avatar =
-              if user.avatar_url,
-                do: Kollective.Media.UserAvatar.url({user.avatar_url, user}, :original),
-                else: "/default-avatar.jpg"
+              KollectiveWeb.AccountJSON.resolve_avatar(user) || "/default-avatar.jpg"
 
             %{
               id: to_string(user.id),

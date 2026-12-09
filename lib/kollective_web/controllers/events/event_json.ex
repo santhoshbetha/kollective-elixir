@@ -211,9 +211,7 @@ defmodule KollectiveWeb.EventJSON do
   """
   def simple_participant(%{user: %{id: id, username: username} = user}) do
     avatar =
-      if Map.get(user, :avatar_url),
-        do: Kollective.Media.UserAvatar.url({user.avatar_url, user}, :original),
-        else: nil
+      KollectiveWeb.AccountJSON.resolve_avatar(user)
 
     %{
       id: id,
@@ -244,9 +242,7 @@ defmodule KollectiveWeb.EventJSON do
 
   def participant_user(user) do
     avatar =
-      if Map.get(user, :avatar_url),
-        do: Kollective.Media.UserAvatar.url({user.avatar_url, user}, :original),
-        else: nil
+      KollectiveWeb.AccountJSON.resolve_avatar(user)
 
     %{
       id: user.id,

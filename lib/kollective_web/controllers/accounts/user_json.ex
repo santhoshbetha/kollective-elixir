@@ -9,27 +9,27 @@ defmodule KollectiveWeb.UserJSON do
   end
 
   def data(user) do
-    # 🚀 DYNAMIC MEDIA PATH CONSTRUCTORS: Resolve absolute CDN target links safely
-    avatar =
-      if user.avatar_url,
-        do: Kollective.Media.UserAvatar.url({user.avatar_url, user}, :original),
-        else: "/default-avatar.jpg"
-
-    cover =
-      if user.cover_image_url,
-        do: Kollective.Media.UserCover.url({user.cover_image_url, user}, :original),
-        else: "/default-banner-bg.jpg"
+    # 🚀 PERMANENT MEDIA RESOLUTION: Always rebuild public URLs from the stored
+    # object key/URL and strip any short-lived S3 signature parameters.
+    avatar = KollectiveWeb.AccountJSON.resolve_avatar(user) || "/default-avatar.jpg"
+    cover = KollectiveWeb.AccountJSON.resolve_cover(user) || "/default-banner-bg.jpg"
 
     %{
       id: user.id,
       username: user.username,
+      display_name: user.display_name || user.username,
+      bio: user.bio || "",
       email: user.email,
 
       # 📸 HIGH-PERFORMANCE VISUAL ASSET FIELDS
       avatar_url: avatar,
       avatar: avatar,
       cover_image_url: cover,
+      cover_image: cover,
       cover: cover,
+      header: cover,
+      header_url: cover,
+      banner: cover,
 
       # POLITICAL IDS (For API Calls)
       districts: %{

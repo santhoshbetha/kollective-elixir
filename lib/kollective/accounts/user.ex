@@ -769,8 +769,14 @@ defmodule Kollective.Accounts.User do
       Map.get(attrs, "official_website") || Map.get(attrs, "website") ||
         Map.get(attrs, :official_website) || Map.get(attrs, :website)
 
-    attrs = if avatar != nil, do: Map.put_new(attrs, "avatar_url", avatar), else: attrs
-    attrs = if cover != nil, do: Map.put_new(attrs, "cover_image_url", cover), else: attrs
+    # Persist permanent public media URLs only. If a client ever submits a
+    # short-lived S3/R2 presigned URL, rebuild it from the object key and drop
+    # X-Amz-* signature parameters before it reaches PostgreSQL.
+    avatar = normalize_asset_input(avatar)
+    cover = normalize_asset_input(cover)
+
+    attrs = if avatar != nil, do: Map.put(attrs, "avatar_url", avatar), else: attrs
+    attrs = if cover != nil, do: Map.put(attrs, "cover_image_url", cover), else: attrs
     attrs = if name != nil, do: Map.put_new(attrs, "display_name", name), else: attrs
 
     attrs =
@@ -805,6 +811,18 @@ defmodule Kollective.Accounts.User do
   end
 
   defp normalize_profile_attrs(attrs), do: attrs
+
+  defp normalize_asset_input(nil), do: nil
+
+  defp normalize_asset_input(value) when is_binary(value) do
+    if String.starts_with?(String.downcase(value), "data:") do
+      value
+    else
+      Kollective.Storage.permanent_media_url(value)
+    end
+  end
+
+  defp normalize_asset_input(_), do: nil
 
   defp validate_url_prefix(changeset, field) do
     validate_change(changeset, field, fn _, value ->

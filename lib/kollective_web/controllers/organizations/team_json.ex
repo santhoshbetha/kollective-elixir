@@ -29,7 +29,7 @@ defmodule KollectiveWeb.TeamJSON do
       id: to_string(user.id),
       name: Map.get(user, :display_name) || Map.get(user, :name),
       username: user.username,
-      avatar_url: Map.get(user, :avatar_url, nil),
+      avatar_url: Kollective.Storage.permanent_media_url(Map.get(user, :avatar_url, nil)),
       type: to_string(Map.get(user, :type) || :citizen),
       badge_type: Map.get(user, :badge_type),
       city_name: Map.get(user, :city_name),

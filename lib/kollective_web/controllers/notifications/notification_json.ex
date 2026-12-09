@@ -170,12 +170,14 @@ defmodule KollectiveWeb.NotificationJSON do
   defp format_timestamp(_), do: nil
 
   defp serialize_actor(%User{} = actor) do
+    avatar = KollectiveWeb.AccountJSON.resolve_avatar(actor) || "/default-avatar.jpg"
+
     %{
       id: to_string(actor.id),
       username: actor.username,
       name: actor.display_name || actor.username,
-      avatar: actor.avatar_url || "/default-avatar.jpg",
-      avatar_url: actor.avatar_url || "/default-avatar.jpg",
+      avatar: avatar,
+      avatar_url: avatar,
       type: role_for(actor),
       badge_type: actor.badge_type,
       is_verified: actor.is_verified || false,
@@ -185,12 +187,16 @@ defmodule KollectiveWeb.NotificationJSON do
   end
 
   defp serialize_actor(%{id: id, username: username} = actor) do
+    avatar =
+      Kollective.Storage.permanent_media_url(Map.get(actor, :avatar_url)) ||
+        "/default-avatar.jpg"
+
     %{
       id: to_string(id),
       username: username,
       name: Map.get(actor, :name) || Map.get(actor, :display_name) || username,
-      avatar: Map.get(actor, :avatar_url) || "/default-avatar.jpg",
-      avatar_url: Map.get(actor, :avatar_url) || "/default-avatar.jpg",
+      avatar: avatar,
+      avatar_url: avatar,
       type: Map.get(actor, :type) || Map.get(actor, :role) || "citizen",
       badge_type: Map.get(actor, :badge_type),
       is_verified: Map.get(actor, :is_verified, false)

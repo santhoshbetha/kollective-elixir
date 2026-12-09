@@ -20,7 +20,10 @@ defmodule KollectiveWeb.ProfileController do
 
     cleaned_ext = Path.extname(filename) |> String.downcase()
     cleaned_ext = if cleaned_ext == "", do: ".jpg", else: cleaned_ext
-    unique_name = "profile_#{System.system_time(:second)}_#{System.unique_integer([:positive])}#{cleaned_ext}"
+
+    unique_name =
+      "profile_#{System.system_time(:second)}_#{System.unique_integer([:positive])}#{cleaned_ext}"
+
     relative_path = "profiles/#{user.id}/#{type}/#{unique_name}"
     file_key = Kollective.Storage.object_key(relative_path)
 
@@ -30,7 +33,11 @@ defmodule KollectiveWeb.ProfileController do
           "/media/#{file_key}"
 
         @s3_engine != ExAws.S3 ->
-          case @s3_engine.presigned_url(s3_config(), :put, Kollective.Storage.bucket_name(), file_key,
+          case @s3_engine.presigned_url(
+                 s3_config(),
+                 :put,
+                 Kollective.Storage.bucket_name(),
+                 file_key,
                  expires_in: 900,
                  query_params: [{"Content-Type", content_type}]
                ) do
@@ -46,12 +53,13 @@ defmodule KollectiveWeb.ProfileController do
           "/media/#{file_key}"
       end
 
-    final_asset_url = "#{Kollective.Storage.cdn_domain()}/#{file_key}"
+    final_asset_url = Kollective.Storage.permanent_media_url(file_key)
 
     json(conn, %{
       status: "success",
       upload_url: upload_url,
-      final_asset_url: final_asset_url
+      final_asset_url: final_asset_url,
+      object_key: file_key
     })
   end
 

@@ -257,7 +257,7 @@ defmodule KollectiveWeb.BusinessXJSON do
     %{
       id: to_string(user.id),
       username: user.username,
-      avatar_url: user.avatar_url
+      avatar_url: Kollective.Storage.permanent_media_url(user.avatar_url)
     }
   end
 

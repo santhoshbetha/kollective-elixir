@@ -161,29 +161,11 @@ defmodule Kollective.Accounts.Accounts do
   """
   def update_user_profile(%User{} = user, attrs) do
     Ecto.Multi.new()
-    # Step 1: Execute base field casting validations within the Multi workspace block
+    # Step 1: Execute base field casting validations within the Multi workspace block.
+    # Avatar/banner binaries are already optimized by the upload proxy, so we do
+    # NOT re-encode them here. Re-processing used to overwrite the permanent CDN
+    # URL with an unreachable Waffle/S3 URL, making uploads disappear later.
     |> Ecto.Multi.update(:user, User.profile_changeset(user, attrs))
-
-    # Step 2: MEDIA INTERCEPTOR: Scans incoming updates to queue background optimization lanes
-    |> Ecto.Multi.run(:trigger_media_optimization, fn _repo, %{user: updated_user} ->
-      # Check if a new avatar image payload path was submitted
-      if Map.get(attrs, "avatar_url") || Map.get(attrs, :avatar_url) do
-        %{"user_id" => updated_user.id, "asset_type" => "avatar"}
-        |> Kollective.Workers.UserMediaOptimizer.new()
-        |> Oban.insert!()
-      end
-
-      # Check if a new cover background banner path was submitted
-      if Map.get(attrs, "cover_image_url") || Map.get(attrs, :cover_image_url) do
-        %{"user_id" => updated_user.id, "asset_type" => "cover"}
-        |> Kollective.Workers.UserMediaOptimizer.new()
-        |> Oban.insert!()
-      end
-
-      {:ok, :optimization_queued}
-    end)
-
-    # Step 3: Run atomic execution across the central pool
     |> Repo.transaction()
     |> case do
       {:ok, %{user: final_user}} ->
@@ -599,9 +581,7 @@ defmodule Kollective.Accounts.Accounts do
     hashed_token = :crypto.hash(:sha256, decoded_token)
 
     # 3. Target the correct hashed token row for deletion
-    Repo.delete_all(
-      from(t in UserToken, where: t.token == ^hashed_token)
-    )
+    Repo.delete_all(from(t in UserToken, where: t.token == ^hashed_token))
 
     :ok
   end

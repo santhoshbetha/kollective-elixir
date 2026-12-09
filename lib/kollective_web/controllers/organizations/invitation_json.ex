@@ -58,7 +58,9 @@ defmodule KollectiveWeb.InvitationJSON do
       id: to_string(Map.get(org, :id)),
       username: Map.get(org, :username),
       display_name: Map.get(org, :display_name),
-      avatar_url: Map.get(org, :avatar_url) || "/default-avatar.jpg"
+      avatar_url:
+        Kollective.Storage.permanent_media_url(Map.get(org, :avatar_url)) ||
+          "/default-avatar.jpg"
     }
   end
 end

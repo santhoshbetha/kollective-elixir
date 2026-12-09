@@ -34,7 +34,7 @@ defmodule KollectiveWeb.VerificationJSON do
       username: Map.get(user, :username),
       display_name:
         Map.get(user, :display_name) || Map.get(user, :name) || Map.get(user, :username),
-      avatar_url: Map.get(user, :avatar_url),
+      avatar_url: Kollective.Storage.permanent_media_url(Map.get(user, :avatar_url)),
       type: to_string(Map.get(user, :type) || :citizen),
       badge_type: Map.get(user, :badge_type)
     }

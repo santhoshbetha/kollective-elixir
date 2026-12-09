@@ -54,7 +54,7 @@ defmodule KollectiveWeb.OrganizationAdminJSON do
     %{
       id: to_string(Map.get(user, :id)),
       username: Map.get(user, :username),
-      avatar_url: Map.get(user, :avatar_url)
+      avatar_url: Kollective.Storage.permanent_media_url(Map.get(user, :avatar_url))
     }
   end
 

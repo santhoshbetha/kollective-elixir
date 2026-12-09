@@ -11,37 +11,44 @@ defmodule KollectiveWeb.MediaProxyController do
     key = Enum.join(path_parts, "/")
     clean_key = key |> String.trim_leading("/") |> String.replace("..", "")
 
-    priv_path = get_storage_path(clean_key)
-    source_path = Path.expand("priv/static/media/#{clean_key}")
+    storage_path = get_storage_path(clean_key)
 
-    File.mkdir_p!(Path.dirname(priv_path))
-    File.mkdir_p!(Path.dirname(source_path))
+    File.mkdir_p!(Path.dirname(storage_path))
 
     case read_full_body(conn, "") do
       {:ok, body, conn} ->
-        File.write!(priv_path, body)
+        File.write!(storage_path, body)
 
         try do
-          {:ok, img} = Image.open(priv_path)
+          {:ok, img} = Image.open(storage_path)
           {:ok, oriented} = Image.auto_orient(img)
           {:ok, optimized} = Image.minimize_metadata(oriented)
           {:ok, thumbnail} = Image.thumbnail(optimized, 2048)
-          Image.write(thumbnail, priv_path, quality: 85)
+          Image.write(thumbnail, storage_path, quality: 85)
         rescue
           _ -> :ok
         end
 
-        final_body = File.read!(priv_path)
+        final_body = File.read!(storage_path)
 
-        if priv_path != source_path do
-          File.write!(source_path, final_body)
+        case maybe_upload_to_r2(clean_key, final_body) do
+          :ok ->
+            conn
+            |> put_status(:ok)
+            |> json(%{status: "ok", key: key, size: byte_size(final_body)})
+
+          {:error, reason} ->
+            require Logger
+            Logger.error("MediaProxy: R2 persistence failed for #{clean_key}: #{inspect(reason)}")
+
+            conn
+            |> put_status(:bad_gateway)
+            |> json(%{
+              error: "media_persistence_failed",
+              message:
+                "The upload could not be persisted to durable object storage. Please retry."
+            })
         end
-
-        maybe_upload_to_r2(clean_key, final_body)
-
-        conn
-        |> put_status(:ok)
-        |> json(%{status: "ok", key: key, size: byte_size(final_body)})
 
       {:error, reason} ->
         conn
@@ -103,26 +110,12 @@ defmodule KollectiveWeb.MediaProxyController do
   end
 
   defp find_existing_file(clean_key) do
-    priv_path = get_storage_path(clean_key)
-    source_path = Path.expand("priv/static/media/#{clean_key}")
-
-    cond do
-      File.exists?(priv_path) -> priv_path
-      File.exists?(source_path) -> source_path
-      true -> nil
-    end
+    storage_path = get_storage_path(clean_key)
+    if File.exists?(storage_path), do: storage_path, else: nil
   end
 
   defp get_storage_path(clean_key) do
-    priv_dir =
-      case :code.priv_dir(:kollective) do
-        {:error, :bad_name} -> Path.expand("priv")
-        path when is_list(path) -> List.to_string(path)
-        path -> path
-      end
-
-    base_dir = Path.join([priv_dir, "static", "media"])
-    Path.join(base_dir, clean_key)
+    Path.join(Kollective.Storage.local_media_dir(), clean_key)
   end
 
   defp maybe_upload_to_r2(key, body) do
@@ -130,15 +123,16 @@ defmodule KollectiveWeb.MediaProxyController do
       bucket = Kollective.Storage.bucket_name()
       content_type = MIME.from_path(key)
 
-      ExAws.S3.put_object(bucket, key, body, content_type: content_type)
+      ExAws.S3.put_object(bucket, key, body,
+        content_type: content_type,
+        cache_control: "public, max-age=31536000"
+      )
       |> ExAws.request()
       |> case do
         {:ok, _} ->
           :ok
 
         {:error, err} ->
-          require Logger
-          Logger.warning("MediaProxy: failed to upload to R2 [#{key}]: #{inspect(err)}")
           {:error, err}
       end
     else
@@ -148,7 +142,10 @@ defmodule KollectiveWeb.MediaProxyController do
 
   defp has_r2_credentials? do
     key = System.get_env("R2_ACCESS_KEY_ID") || Application.get_env(:ex_aws, :access_key_id)
-    secret = System.get_env("R2_SECRET_ACCESS_KEY") || Application.get_env(:ex_aws, :secret_access_key)
+
+    secret =
+      System.get_env("R2_SECRET_ACCESS_KEY") || Application.get_env(:ex_aws, :secret_access_key)
+
     is_binary(key) and key != "" and is_binary(secret) and secret != ""
   end
 end
