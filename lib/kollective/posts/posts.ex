@@ -1803,6 +1803,19 @@ defmodule Kollective.Posts.Posts do
       end
 
     query =
+      case params["type"] || params["post_type"] do
+        value when is_binary(value) ->
+          if String.downcase(String.trim(value)) in ["voice", "voices"] do
+            from(p in query, where: p.category == :voice)
+          else
+            query
+          end
+
+        _ ->
+          query
+      end
+
+    query =
       query
       |> apply_cursor_pagination(params["max_id"] || params["cursor"])
       |> order_by([p], desc: p.id)

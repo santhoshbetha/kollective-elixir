@@ -37,6 +37,40 @@ defmodule KollectiveWeb.ProfileControllerTest do
       assert json = json_response(conn, 404)
       assert json["error"] == "not_found"
     end
+
+    test "filters statuses to voice posts with type=voice and post_type=voice", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, voice_post} =
+        Kollective.Posts.Posts.create_post(user, %{
+          "content" => "A Voice-only broadcast",
+          "text" => "A Voice-only broadcast",
+          "category" => "voice",
+          "target_scope" => "world",
+          "visibility" => "public"
+        })
+
+      {:ok, standard_post} =
+        Kollective.Posts.Posts.create_post(user, %{
+          "content" => "A standard status update",
+          "text" => "A standard status update",
+          "category" => "post",
+          "target_scope" => "world",
+          "visibility" => "public"
+        })
+
+      for param <- ["type", "post_type"] do
+        response =
+          conn
+          |> get("/api/v1/accounts/#{user.username}/statuses?#{param}=voice&limit=20")
+          |> json_response(200)
+
+        ids = Enum.map(response["data"], & &1["id"])
+        assert to_string(voice_post.id) in ids
+        refute to_string(standard_post.id) in ids
+      end
+    end
   end
 
   describe "GET /api/v1/profile/media/presign" do
