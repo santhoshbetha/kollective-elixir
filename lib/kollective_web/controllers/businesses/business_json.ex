@@ -410,11 +410,18 @@ defmodule KollectiveWeb.BusinessJSON do
 
   # Resolve the avatar through the same media helper used by account payloads,
   # yielding a valid full URL (or the default) and never a broken relative path.
-  defp resolve_owner_avatar(%{avatar_url: url} = user) when is_binary(url) and url != "" do
-    AccountJSON.resolve_avatar(user)
+  defp resolve_owner_avatar(%{avatar_url: value} = user) do
+    if default_avatar?(value), do: nil, else: AccountJSON.resolve_avatar(user)
   end
 
   defp resolve_owner_avatar(_), do: nil
+
+  defp default_avatar?(nil), do: true
+  defp default_avatar?(""), do: true
+  defp default_avatar?("/default-avatar.jpg"), do: true
+  defp default_avatar?(%{file_name: name}), do: default_avatar?(name)
+  defp default_avatar?(%{"file_name" => name}), do: default_avatar?(name)
+  defp default_avatar?(_), do: false
 
   defp format_datetime(%DateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%dT%H:%M:%SZ")
   defp format_datetime(%NaiveDateTime{} = ndt), do: Calendar.strftime(ndt, "%Y-%m-%dT%H:%M:%SZ")

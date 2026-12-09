@@ -47,6 +47,26 @@ defmodule KollectiveWeb.ProposalCommentControllerTest do
       assert response["data"]["moderation_status"] == "approved"
       assert response["data"]["business_id"] == to_string(proposal.id)
       assert response["data"]["author"]["username"]
+      assert response["data"]["author"]["avatar_url"] == nil
+    end
+
+    test "resolves a configured commenter avatar and never returns an empty string", %{
+      conn: conn
+    } do
+      resident = insert(:user, state: "TX", avatar_url: "avatars/commenter.png")
+      proposal = insert(:business_proposal, state: "TX")
+      tx_conn = authenticate_conn(conn, resident)
+
+      response =
+        tx_conn
+        |> post(~p"/api/v1/proposals_comments/#{proposal.id}/comment", %{
+          "comment" => %{"content" => "Backing this proposal."}
+        })
+        |> json_response(201)
+
+      avatar = response["data"]["author"]["avatar_url"]
+      assert is_binary(avatar)
+      assert avatar != ""
     end
 
     test "in-state resident can post a threaded reply", %{
@@ -110,7 +130,13 @@ defmodule KollectiveWeb.ProposalCommentControllerTest do
     } do
       parent = insert(:proposal_comment, business: proposal, user: resident)
       _reply = insert(:proposal_comment, business: proposal, user: resident, parent: parent)
-      _pending = insert(:proposal_comment, business: proposal, user: resident, moderation_status: "pending")
+
+      _pending =
+        insert(:proposal_comment,
+          business: proposal,
+          user: resident,
+          moderation_status: "pending"
+        )
 
       response =
         conn

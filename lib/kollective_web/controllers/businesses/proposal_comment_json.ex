@@ -8,6 +8,8 @@ defmodule KollectiveWeb.ProposalCommentJSON do
   without a second lookup.
   """
 
+  alias KollectiveWeb.AccountJSON
+
   def index(%{comments: comments}), do: index(comments)
 
   def index(comments) when is_list(comments) do
@@ -54,7 +56,20 @@ defmodule KollectiveWeb.ProposalCommentJSON do
       id: to_string(Map.get(user, :id)),
       username: Map.get(user, :username),
       name: Map.get(user, :display_name) || Map.get(user, :username),
-      avatar_url: Map.get(user, :avatar_url) || "/default-avatar.jpg"
+      avatar_url: resolve_author_avatar(user)
     }
   end
+
+  defp resolve_author_avatar(%{avatar_url: value} = user) do
+    if default_avatar?(value), do: nil, else: AccountJSON.resolve_avatar(user)
+  end
+
+  defp resolve_author_avatar(_), do: nil
+
+  defp default_avatar?(nil), do: true
+  defp default_avatar?(""), do: true
+  defp default_avatar?("/default-avatar.jpg"), do: true
+  defp default_avatar?(%{file_name: name}), do: default_avatar?(name)
+  defp default_avatar?(%{"file_name" => name}), do: default_avatar?(name)
+  defp default_avatar?(_), do: false
 end
