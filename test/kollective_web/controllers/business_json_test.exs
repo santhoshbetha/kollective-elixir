@@ -129,6 +129,22 @@ defmodule KollectiveWeb.BusinessJSONTest do
       assert prop.funding_details["funding_required"] == true
     end
 
+    test "serializes a non-empty owner avatar URL and never an empty string", %{
+      business: business
+    } do
+      data = BusinessJSON.data(business)
+
+      assert is_binary(data.owner_info.avatar_url)
+      assert data.owner_info.avatar_url not in [nil, ""]
+    end
+
+    test "returns nil owner avatar when the user has no avatar set", %{business: business} do
+      without_avatar = %User{id: 43, username: "noavatar", avatar_url: nil}
+      data = BusinessJSON.data(%{business | user: without_avatar})
+
+      assert data.owner_info.avatar_url == nil
+    end
+
     test "safely handles missing or not loaded user", %{business: business} do
       without_user = %{business | user: %Ecto.Association.NotLoaded{}}
       data = BusinessJSON.data(without_user)

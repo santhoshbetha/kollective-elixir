@@ -4,6 +4,8 @@ defmodule KollectiveWeb.BusinessJSON do
   Integrated with async processing state indicators.
   """
 
+  alias KollectiveWeb.AccountJSON
+
   def show(%{business: business}) do
     %{status: "success", data: data(business)}
   end
@@ -386,7 +388,7 @@ defmodule KollectiveWeb.BusinessJSON do
     %{
       id: to_string(user.id),
       username: user.username,
-      avatar_url: user.avatar_url
+      avatar_url: resolve_owner_avatar(user)
     }
   end
 
@@ -401,10 +403,18 @@ defmodule KollectiveWeb.BusinessJSON do
 
   defp serialize_owner_avatar(%{user: %Ecto.Association.NotLoaded{}}), do: nil
   defp serialize_owner_avatar(%{user: nil}), do: nil
-  defp serialize_owner_avatar(%{user: %{avatar_url: a}}) when is_binary(a), do: a
+  defp serialize_owner_avatar(%{user: user}), do: resolve_owner_avatar(user)
   defp serialize_owner_avatar(%{metadata: %{"owner_avatar" => a}}) when is_binary(a), do: a
   defp serialize_owner_avatar(%{metadata: %{owner_avatar: a}}) when is_binary(a), do: a
   defp serialize_owner_avatar(_), do: nil
+
+  # Resolve the avatar through the same media helper used by account payloads,
+  # yielding a valid full URL (or the default) and never a broken relative path.
+  defp resolve_owner_avatar(%{avatar_url: url} = user) when is_binary(url) and url != "" do
+    AccountJSON.resolve_avatar(user)
+  end
+
+  defp resolve_owner_avatar(_), do: nil
 
   defp format_datetime(%DateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%dT%H:%M:%SZ")
   defp format_datetime(%NaiveDateTime{} = ndt), do: Calendar.strftime(ndt, "%Y-%m-%dT%H:%M:%SZ")
