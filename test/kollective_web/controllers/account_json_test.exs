@@ -20,11 +20,13 @@ defmodule KollectiveWeb.AccountJSONTest do
       assert data.bio == (user.bio || "")
       assert data.note == (user.bio || "")
       assert data.raw_bio == (user.raw_bio || user.bio || "")
-      assert is_binary(data.avatar)
-      assert is_binary(data.avatar_url)
-      assert is_binary(data.header)
-      assert is_binary(data.header_url)
-      assert is_binary(data.cover_image)
+      assert data.avatar == nil
+      assert data.avatar_url == nil
+      assert data.header == nil
+      assert data.header_url == nil
+      assert data.cover_image == nil
+      assert data.cover_image_url == nil
+      assert data.banner == nil
       assert data.created_at == Calendar.strftime(user.inserted_at, "%Y-%m-%dT%H:%M:%SZ")
       assert data.email == user.email
       assert data.type == to_string(user.type || :citizen)

@@ -225,5 +225,41 @@ defmodule KollectiveWeb.ProfileControllerTest do
       assert data["city"] == nil
       assert data["city_name"] == nil
     end
+
+    test "returns nil avatar and banner keys when no custom media exists", %{
+      conn: conn,
+      user: user
+    } do
+      response =
+        conn
+        |> get(~p"/api/v1/accounts/#{user.username}")
+        |> json_response(200)
+
+      data = response["data"]
+      assert data["avatar_url"] == nil
+      assert data["header_url"] == nil
+      assert data["cover_image_url"] == nil
+      assert data["banner"] == nil
+    end
+
+    test "drops missing.png placeholder paths from avatar and banner serialization", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, updated} =
+        Kollective.Accounts.Accounts.update_user_profile(user, %{
+          "avatar_url" => "/avatars/original/missing.png",
+          "cover_image_url" => "/headers/original/missing.png"
+        })
+
+      response =
+        conn
+        |> get(~p"/api/v1/accounts/#{updated.username}")
+        |> json_response(200)
+
+      data = response["data"]
+      assert data["avatar_url"] == nil
+      assert data["header_url"] == nil
+    end
   end
 end

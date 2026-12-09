@@ -584,18 +584,34 @@ defmodule KollectiveWeb.AccountJSON do
   defp district_name(dist), do: dist.name || dist.type_label
 
   def resolve_avatar(%{avatar_url: avatar_url} = user) when not is_nil(avatar_url) do
-    url = Kollective.Media.UserAvatar.url({avatar_url, user}, :original) || "/default-avatar.jpg"
-    append_cache_version(url, user)
+    url = Kollective.Media.UserAvatar.url({avatar_url, user}, :original)
+    if invalid_asset_url?(url), do: nil, else: append_cache_version(url, user)
   end
 
-  def resolve_avatar(_), do: "/default-avatar.jpg"
+  def resolve_avatar(_), do: nil
 
   defp resolve_cover(%{cover_image_url: cover_url} = user) when not is_nil(cover_url) do
-    url = Kollective.Media.UserCover.url({cover_url, user}, :original) || "/default-banner-bg.jpg"
-    append_cache_version(url, user)
+    url = Kollective.Media.UserCover.url({cover_url, user}, :original)
+    if invalid_asset_url?(url), do: nil, else: append_cache_version(url, user)
   end
 
-  defp resolve_cover(_), do: "/default-banner-bg.jpg"
+  defp resolve_cover(_), do: nil
+
+  defp invalid_asset_url?(nil), do: true
+
+  defp invalid_asset_url?(url) when is_binary(url) do
+    clean = url |> String.trim() |> String.downcase()
+
+    clean == "" or
+      clean in ["undefined", "null"] or
+      String.contains?(clean, "missing.png") or
+      String.contains?(clean, "[cropped upload image]") or
+      String.contains?(clean, "/images/placeholders/") or
+      String.ends_with?(clean, "/default-avatar.jpg") or
+      String.ends_with?(clean, "/default-banner-bg.jpg")
+  end
+
+  defp invalid_asset_url?(_), do: true
 
   # Bust CDN/browser caches whenever the user row changes so a newly uploaded
   # avatar is visible on the next post/profile fetch without a hard refresh.

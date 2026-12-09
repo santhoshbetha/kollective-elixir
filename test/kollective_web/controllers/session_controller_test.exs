@@ -38,11 +38,11 @@ defmodule KollectiveWeb.SessionControllerTest do
       assert profile["display_name"]
       assert is_binary(profile["bio"])
       assert is_binary(profile["note"])
-      assert profile["avatar"]
-      assert profile["avatar_url"]
-      assert profile["header"]
-      assert profile["header_url"]
-      assert profile["cover_image"]
+      assert profile["avatar"] == nil
+      assert profile["avatar_url"] == nil
+      assert profile["header"] == nil
+      assert profile["header_url"] == nil
+      assert profile["cover_image"] == nil
       assert profile["created_at"]
       assert profile["email"] == user.email
 
