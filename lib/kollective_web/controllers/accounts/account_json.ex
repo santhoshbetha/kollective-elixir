@@ -117,7 +117,8 @@ defmodule KollectiveWeb.AccountJSON do
       city_name: human_location(user.city_name),
       state_updated_at: user.state_updated_at,
       type: to_string(user.type || :citizen),
-      badge_type: user.badge_type || "ClassicBlue",
+      badge_type:
+        if(user.type == :organization, do: "organization", else: user.badge_type || "ClassicBlue"),
       professional_credentials: user.professional_credentials,
       representative_name: user.representative_name,
 
@@ -284,7 +285,8 @@ defmodule KollectiveWeb.AccountJSON do
       is_moderator: user.is_moderator || false,
       is_discoverable: user.is_discoverable || true,
       type: to_string(user.type || :citizen),
-      badge_type: user.badge_type || "ClassicBlue",
+      badge_type:
+        if(user.type == :organization, do: "organization", else: user.badge_type || "ClassicBlue"),
       professional_credentials: Map.get(user, :professional_credentials),
       verified_title: Map.get(user, :verified_title),
       city_name: human_location(Map.get(user, :city_name)),
@@ -302,6 +304,7 @@ defmodule KollectiveWeb.AccountJSON do
       created_at: Calendar.strftime(user.inserted_at, "%Y-%m-%dT%H:%M:%SZ"),
       location: human_location(user.location),
       city: human_location(Map.get(user, :city_name)),
+      memberships: serialize_memberships(user.id),
       age:
         if(user.show_age || (reading_user && reading_user.id == user.id), do: user.age, else: nil)
     }

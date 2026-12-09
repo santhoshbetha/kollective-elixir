@@ -22,6 +22,55 @@ defmodule KollectiveWeb.OrganizationController do
     |> json(OrganizationJSON.search(organizations, current_user))
   end
 
+  # GET /api/v1/organizations/:id_or_handle
+  # Resolves an organization by ULID or @handle/username.
+  def show(conn, %{"id_or_handle" => id_or_handle}) do
+    current_user = conn.assigns[:current_user]
+
+    case Accounts.get_user_profile(id_or_handle) do
+      %Kollective.Accounts.User{type: :organization} = org ->
+        members = Organizations.list_active_members(org.id)
+
+        org_type =
+          if(org.badge_type in [nil, "ClassicBlue"], do: "organization", else: org.badge_type)
+
+        payload =
+          KollectiveWeb.AccountJSON.show(%{user: org, for: current_user})
+          |> Map.put(:role_badge, "organization")
+          |> Map.put(:org_type, org_type)
+          |> Map.put(:handle, "@#{org.username}")
+          |> Map.put(:mission, org.bio)
+          |> Map.put(:posts, org.note_count || 0)
+          |> Map.put(:members, Enum.map(members, &member_payload/1))
+
+        conn
+        |> put_status(:ok)
+        |> json(%{status: "success", data: payload})
+
+      _ ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "not_found", message: "Organization not found."})
+    end
+  end
+
+  defp member_payload(membership) do
+    user = membership.user
+
+    %{
+      id: to_string(membership.id),
+      role: to_string(membership.role),
+      status: to_string(membership.status),
+      user: %{
+        id: user && to_string(user.id),
+        name: user && (user.display_name || user.username),
+        username: user && user.username,
+        handle: user && "@#{user.username}",
+        avatar_url: user && KollectiveWeb.AccountJSON.resolve_avatar(user)
+      }
+    }
+  end
+
   # POST /api/v1/organizations
   # Creates an organization owned by the authenticated personal account.
   def create_organization(conn, params) do

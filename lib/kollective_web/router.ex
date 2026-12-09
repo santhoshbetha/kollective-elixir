@@ -350,6 +350,7 @@ defmodule KollectiveWeb.Router do
     # 📈 Optional Auth Public Discovery & Search
     get("/trending/tags", TrendingController, :index)
     get("/organizations/search", OrganizationController, :search)
+    get("/organizations/:id_or_handle", OrganizationController, :show)
   end
 
   scope "/api/v1", KollectiveWeb do

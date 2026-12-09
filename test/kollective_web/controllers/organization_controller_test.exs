@@ -64,6 +64,42 @@ defmodule KollectiveWeb.OrganizationControllerTest do
     %{conn: conn, owner: owner, admin: admin_user, contributor: contributor, org: org}
   end
 
+  describe "GET /api/v1/organizations/:id_or_handle" do
+    test "resolves an organization by handle or ULID with its org badge and members", %{
+      conn: conn,
+      org: org
+    } do
+      for identifier <- [org.username, to_string(org.id)] do
+        response =
+          conn
+          |> get("/api/v1/organizations/#{identifier}")
+          |> json_response(200)
+
+        assert response["status"] == "success"
+
+        data = response["data"]
+        assert data["id"] == to_string(org.id)
+        assert data["username"] == org.username
+        assert data["handle"] == "@#{org.username}"
+        assert data["type"] == "organization"
+        assert data["badge_type"] == "organization"
+        assert data["role_badge"] == "organization"
+        assert data["org_type"] == "organization"
+        assert is_list(data["members"])
+        assert length(data["members"]) == 3
+      end
+    end
+
+    test "returns 404 when the handle belongs to a personal account", %{conn: conn, owner: owner} do
+      response =
+        conn
+        |> get("/api/v1/organizations/#{owner.username}")
+        |> json_response(404)
+
+      assert response["error"] == "not_found"
+    end
+  end
+
   describe "POST /api/org-admin/transfer-ownership - Access Control Enforcements" do
     test "allows the true owner to successfully transfer organizational power", %{
       conn: conn,
