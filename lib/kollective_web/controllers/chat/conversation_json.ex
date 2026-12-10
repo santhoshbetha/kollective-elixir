@@ -40,8 +40,20 @@ defmodule KollectiveWeb.ConversationJSON do
         count -> count
       end
 
+    is_group = Map.get(conversation, :is_group, false)
+    status = Map.get(conversation, :status) || "active"
+    is_request = Map.get(conversation, :is_request) || false
+
     %{
       id: to_string(conversation.id),
+      title: Map.get(conversation, :title),
+      name: Map.get(conversation, :title),
+      is_group: is_group,
+      type: if(is_group, do: "group", else: "direct"),
+      status: status,
+      is_request: is_request,
+      requested_by_id:
+        if(conversation.requested_by_id, do: to_string(conversation.requested_by_id), else: nil),
       updated_at: conversation.updated_at,
       unread_count: unread_count,
       other_user: other_party,
@@ -69,7 +81,14 @@ defmodule KollectiveWeb.ConversationJSON do
             %{
               id: to_string(user.id),
               username: user.username,
+              name: user.display_name || user.username,
+              display_name: user.display_name || user.username,
+              handle: "@#{user.username}",
               avatar: avatar,
+              avatar_url: avatar,
+              type: to_string(user.type || :citizen),
+              badge_type: user.badge_type,
+              is_verified: user.is_verified || false,
               public_key: Map.get(participant, :public_key)
             }
 

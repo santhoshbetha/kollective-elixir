@@ -5,6 +5,8 @@ defmodule Kollective.Accounts.User do
 
   alias Kollective.Accounts.NotificationSetting
 
+  @dm_privacy_tiers ["everyone", "local_and_state", "following_only", "off"]
+
   @derive {Jason.Encoder,
            only: [
              :id,
@@ -291,6 +293,7 @@ defmodule Kollective.Accounts.User do
     field(:hide_followers, :boolean, default: false)
     field(:hide_follows, :boolean, default: false)
     field(:hide_favorites, :boolean, default: true)
+    field(:dm_privacy, :string, default: "everyone")
 
     # Settings & Maps
     field(:emoji, :map, default: %{})
@@ -717,6 +720,8 @@ defmodule Kollective.Accounts.User do
   end
 
   # Profile Updates
+  def dm_privacy_tiers, do: @dm_privacy_tiers
+
   def profile_changeset(%__MODULE__{} = user, attrs) do
     attrs = normalize_profile_attrs(attrs)
 
@@ -734,11 +739,13 @@ defmodule Kollective.Accounts.User do
       :show_age,
       :accepts_chat_messages,
       :representative_name,
-      :official_website
+      :official_website,
+      :dm_privacy
     ])
     |> cast_attachments(attrs, [:avatar_url, :cover_image_url])
     |> Ecto.Changeset.validate_length(:display_name, max: 100)
     |> Ecto.Changeset.validate_length(:representative_name, max: 100)
+    |> Ecto.Changeset.validate_inclusion(:dm_privacy, @dm_privacy_tiers)
     # Traditional "Twitter-style" bio limit
     |> Ecto.Changeset.validate_length(:bio, max: 160)
     |> Ecto.Changeset.validate_length(:location, max: 255)

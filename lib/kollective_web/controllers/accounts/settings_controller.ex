@@ -347,6 +347,7 @@ defmodule KollectiveWeb.SettingsController do
         locale = params["locale"] || params["language"]
         notifications = params["notifications"] || params["notification_preferences"]
         privacy = params["privacy"] || params["privacy_preferences"]
+        dm_privacy = params["dm_privacy"] || get_in(params, ["privacy", "dm_privacy"])
 
         current_settings = user.settings || %{}
 
@@ -367,9 +368,13 @@ defmodule KollectiveWeb.SettingsController do
         changes = %{settings: updated_settings}
         changes = if locale, do: Map.put(changes, :locale, locale), else: changes
 
+        changes =
+          if dm_privacy in [nil, ""], do: changes, else: Map.put(changes, :dm_privacy, dm_privacy)
+
         changeset =
           user
-          |> Ecto.Changeset.cast(changes, [:settings, :locale])
+          |> Ecto.Changeset.cast(changes, [:settings, :locale, :dm_privacy])
+          |> Ecto.Changeset.validate_inclusion(:dm_privacy, User.dm_privacy_tiers())
 
         case Repo.update(changeset) do
           {:ok, updated_user} ->
@@ -382,6 +387,7 @@ defmodule KollectiveWeb.SettingsController do
                   id: updated_user.id,
                   locale: updated_user.locale,
                   settings: updated_user.settings,
+                  dm_privacy: updated_user.dm_privacy,
                   theme: get_in(updated_user.settings || %{}, ["theme"])
                 }
               }

@@ -116,6 +116,8 @@ defmodule KollectiveWeb.AccountJSON do
       country: user.country,
       city_name: human_location(user.city_name),
       state_updated_at: user.state_updated_at,
+      dm_privacy: user.dm_privacy || "everyone",
+      can_message: false,
       type: to_string(user.type || :citizen),
       badge_type:
         if(user.type == :organization, do: "organization", else: user.badge_type || "ClassicBlue"),
@@ -258,6 +260,10 @@ defmodule KollectiveWeb.AccountJSON do
     avatar = resolve_avatar(user)
     cover = resolve_cover(user)
 
+    can_message =
+      reading_user && reading_user.id != user.id &&
+        Kollective.Chats.Chats.can_message?(reading_user, user)
+
     vouch_count = resolve_vouch_count(user, opts)
     is_peer_vouched = (user.account_tier || 0) >= 1 or vouch_count >= 1
     is_vouched = is_peer_vouched or (user.is_verified || false)
@@ -310,6 +316,8 @@ defmodule KollectiveWeb.AccountJSON do
       location: human_location(user.location),
       city: human_location(Map.get(user, :city_name)),
       memberships: serialize_memberships(user.id),
+      dm_privacy: user.dm_privacy || "everyone",
+      can_message: !!can_message,
       age:
         if(user.show_age || (reading_user && reading_user.id == user.id), do: user.age, else: nil)
     }

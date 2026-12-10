@@ -4,8 +4,64 @@ defmodule Kollective.Chats.Chats do
   """
   import Ecto.Query, warn: false
   alias Kollective.Repo
+  alias Kollective.Accounts.Accounts
 
   alias Kollective.Chats.{Conversation, Participant, Message}
+
+  @doc """
+  Centralized DM authorization. Returns true when `sender` may initiate a
+  direct conversation with `recipient` under the recipient's `dm_privacy` tier.
+  """
+  def can_message?(nil, _recipient), do: false
+  def can_message?(_sender, nil), do: false
+
+  def can_message?(%Kollective.Accounts.User{id: id}, %Kollective.Accounts.User{id: id}),
+    do: false
+
+  def can_message?(%Kollective.Accounts.User{} = sender, %Kollective.Accounts.User{} = recipient) do
+    privacy = recipient.dm_privacy || "everyone"
+
+    cond do
+      Accounts.blocks?(sender, recipient) or Accounts.blocks?(recipient, sender) ->
+        false
+
+      privacy == "off" ->
+        false
+
+      Accounts.following?(recipient.id, sender.id) ->
+        true
+
+      privacy == "everyone" ->
+        true
+
+      privacy == "following_only" ->
+        false
+
+      privacy == "local_and_state" ->
+        same_state_or_local?(recipient, sender)
+
+      true ->
+        true
+    end
+  end
+
+  def can_message?(_, _), do: false
+
+  defp same_state_or_local?(recipient, sender) do
+    same_value?(Map.get(recipient, :state), Map.get(sender, :state)) or
+      same_value?(Map.get(recipient, :city_name), Map.get(sender, :city_name)) or
+      same_value?(Map.get(recipient, :city_id), Map.get(sender, :city_id)) or
+      Enum.any?([:district_l1_id, :district_l2_id, :district_l3_id], fn field ->
+        same_value?(Map.get(recipient, field), Map.get(sender, field))
+      end)
+  end
+
+  defp same_value?(a, b) when is_binary(a) and is_binary(b) do
+    String.trim(a) != "" and String.downcase(String.trim(a)) == String.downcase(String.trim(b))
+  end
+
+  defp same_value?(a, b) when not is_nil(a) and a == b, do: true
+  defp same_value?(_, _), do: false
 
   # Conversation functions
   def is_participant?(conversation_id, user_id) do
@@ -24,8 +80,8 @@ defmodule Kollective.Chats.Chats do
   # In your Chat context, you use a query that looks for a conversation where both User A and User B
   # are participants.
 
-  def get_or_create_1on1(user_a_id, user_b_id) do
-    # 1. Look for a conversation containing BOTH users
+  def get_or_create_1on1(user_a_id, user_b_id, opts \\ []) do
+    # 1. Look for a 1-on-1 conversation containing BOTH users
     query =
       from(c in Conversation,
         join: p1 in Participant,
@@ -33,6 +89,7 @@ defmodule Kollective.Chats.Chats do
         join: p2 in Participant,
         on: p2.conversation_id == c.id,
         where: p1.user_id == ^user_a_id and p2.user_id == ^user_b_id,
+        where: c.is_group == false,
         limit: 1
       )
 
@@ -42,8 +99,17 @@ defmodule Kollective.Chats.Chats do
 
       nil ->
         # 2. Not found? Create a new one in a transaction
+        status = Keyword.get(opts, :status, "active")
+        is_request = status == "pending"
+
         Repo.transaction(fn ->
-          with {:ok, conv} <- Repo.insert(%Conversation{}),
+          with {:ok, conv} <-
+                 Repo.insert(%Conversation{
+                   status: status,
+                   is_request: is_request,
+                   is_group: false,
+                   requested_by_id: if(is_request, do: user_a_id, else: nil)
+                 }),
                {:ok, _p1} <-
                  Repo.insert(%Participant{user_id: user_a_id, conversation_id: conv.id}),
                {:ok, _p2} <-
@@ -53,6 +119,65 @@ defmodule Kollective.Chats.Chats do
             error -> Repo.rollback(error)
           end
         end)
+    end
+  end
+
+  @doc """
+  Recipient accepts a pending DM request.
+  """
+  def accept_request(conversation_id, user_id) do
+    case Repo.get(Conversation, conversation_id) do
+      nil ->
+        {:error, :not_found}
+
+      %Conversation{} = conversation ->
+        cond do
+          not is_participant?(conversation.id, user_id) ->
+            {:error, :forbidden}
+
+          not conversation.is_request ->
+            {:error, :not_a_request}
+
+          conversation.requested_by_id &&
+              to_string(conversation.requested_by_id) == to_string(user_id) ->
+            {:error, :requester}
+
+          true ->
+            conversation
+            |> Ecto.Changeset.change(status: "active", is_request: false)
+            |> Repo.update()
+            |> case do
+              {:ok, updated} ->
+                {:ok, Repo.preload(updated, [:messages, participants: :user])}
+
+              error ->
+                error
+            end
+        end
+    end
+  end
+
+  @doc """
+  Recipient declines (deletes) a pending DM request thread.
+  """
+  def decline_request(conversation_id, user_id) do
+    case Repo.get(Conversation, conversation_id) do
+      nil ->
+        {:error, :not_found}
+
+      %Conversation{} = conversation ->
+        if is_participant?(conversation.id, user_id) do
+          Repo.transaction(fn ->
+            from(m in Message, where: m.conversation_id == ^conversation.id) |> Repo.delete_all()
+
+            from(p in Participant, where: p.conversation_id == ^conversation.id)
+            |> Repo.delete_all()
+
+            Repo.delete!(conversation)
+          end)
+        else
+          {:error, :forbidden}
+        end
     end
   end
 

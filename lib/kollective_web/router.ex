@@ -904,6 +904,8 @@ defmodule KollectiveWeb.Router do
     # 📥 Inbox List: Fetch the user's active DM list / sidebar conversations
     get("/conversations", ConversationController, :index)
     post("/conversations", ConversationController, :create)
+    patch("/conversations/:conversation_id/accept", ConversationController, :accept)
+    delete("/conversations/:conversation_id", ConversationController, :delete)
 
     # 📁 Message History: Pull older historical texts for a specific conversation thread
     get("/conversations/:conversation_id/messages", MessageController, :index)

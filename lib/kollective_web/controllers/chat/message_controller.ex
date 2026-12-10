@@ -4,7 +4,7 @@ defmodule KollectiveWeb.MessageController do
 
   alias Kollective.Repo
   alias Kollective.Chats.Chats
-  alias Kollective.Chats.Participant
+  alias Kollective.Chats.{Conversation, Participant}
   alias KollectiveWeb.MessageJSON
 
   @doc """
@@ -59,6 +59,38 @@ defmodule KollectiveWeb.MessageController do
 
     IO.inspect(client_nonce, label: "client_nonce")
 
+    conversation = Repo.get(Conversation, conv_id)
+
+    cond do
+      is_nil(conversation) ->
+        conn
+        |> put_status(:not_found)
+        |> json(%{error: "Conversation not found."})
+
+      not Chats.is_participant?(conv_id, current_user.id) ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          code: "DM_RESTRICTED",
+          message: "You are not a participant in this conversation."
+        })
+
+      conversation.is_request &&
+        conversation.requested_by_id &&
+          to_string(conversation.requested_by_id) != to_string(current_user.id) ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          code: "DM_REQUEST_PENDING",
+          message: "Accept this message request before replying."
+        })
+
+      true ->
+        create_message(conn, current_user, conv_id, msg_params, client_nonce)
+    end
+  end
+
+  defp create_message(conn, current_user, conv_id, msg_params, client_nonce) do
     case Chats.create_message_with_attachment(current_user.id, conv_id, msg_params) do
       {:ok, %{message: message}} ->
         # Pass the tracking nonce through to the WebSocket broadcast loop [1.4]

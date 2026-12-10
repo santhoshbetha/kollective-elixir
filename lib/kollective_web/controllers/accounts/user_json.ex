@@ -20,6 +20,8 @@ defmodule KollectiveWeb.UserJSON do
       display_name: user.display_name || user.username,
       bio: user.bio || "",
       email: user.email,
+      dm_privacy: user.dm_privacy || "everyone",
+      can_message: false,
 
       # 📸 HIGH-PERFORMANCE VISUAL ASSET FIELDS
       avatar_url: avatar,
