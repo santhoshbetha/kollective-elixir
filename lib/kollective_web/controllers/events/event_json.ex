@@ -287,6 +287,18 @@ defmodule KollectiveWeb.EventJSON do
 
     formatted_time =
       cond do
+        item.start_time && item.end_time ->
+          start_date = Calendar.strftime(item.start_time, "%b %d")
+          start_time = Calendar.strftime(item.start_time, "%I:%M %p")
+          end_date = Calendar.strftime(item.end_time, "%b %d")
+          end_time = Calendar.strftime(item.end_time, "%I:%M %p")
+
+          if start_date == end_date do
+            "#{start_date} • #{start_time} – #{end_time}"
+          else
+            "#{start_date}, #{start_time} – #{end_date}, #{end_time}"
+          end
+
         item.start_time ->
           date_part = Calendar.strftime(item.start_time, "%b %d")
           time_part = Calendar.strftime(item.start_time, "%I:%M %p")
@@ -357,6 +369,14 @@ defmodule KollectiveWeb.EventJSON do
           do: Calendar.strftime(item.start_time, "%Y-%m-%dT%H:%M:%SZ"),
           else: nil
         ),
+      end_time:
+        if(item.end_time,
+          do: Calendar.strftime(item.end_time, "%Y-%m-%dT%H:%M:%SZ"),
+          else: nil
+        ),
+      created_by: item.created_by,
+      creator_id: item.created_by,
+      creatorId: item.created_by,
       inserted_at:
         (item.inserted_at &&
            Calendar.strftime(item.inserted_at, "%Y-%m-%dT%H:%M:%SZ")) || nil,
