@@ -53,18 +53,28 @@ defmodule KollectiveWeb.UserController do
   def update_districts(conn, %{"address" => address} = params)
       when is_binary(address) and byte_size(address) > 0 do
     user = conn.assigns.current_user
-    city = params["city"] || params["city_name"] || extract_city(address)
-    street = extract_street(address)
 
-    resolve_and_update_districts(conn, user, street, city)
+    if blank_state?(user) do
+      state_required_response(conn)
+    else
+      city = params["city"] || params["city_name"] || extract_city(address)
+      street = extract_street(address)
+
+      resolve_and_update_districts(conn, user, street, city)
+    end
   end
 
   def update_districts(conn, %{"street" => street} = params)
       when is_binary(street) and byte_size(street) > 0 do
     user = conn.assigns.current_user
-    city = params["city"] || params["city_name"] || ""
 
-    resolve_and_update_districts(conn, user, street, city)
+    if blank_state?(user) do
+      state_required_response(conn)
+    else
+      city = params["city"] || params["city_name"] || ""
+
+      resolve_and_update_districts(conn, user, street, city)
+    end
   end
 
   def update_districts(conn, _) do
@@ -257,25 +267,39 @@ defmodule KollectiveWeb.UserController do
         |> json(%{
           status: "success",
           message: "Location updated successfully.",
-          user: %{
-            id: updated_user.id,
-            street_address: updated_user.street_address,
-            location: updated_user.location,
-            country: updated_user.country,
-            state: updated_user.state,
-            state_updated_at: updated_user.state_updated_at,
-            county: updated_user.county,
-            city_id: updated_user.city_id,
-            district_l1: if(updated_user.district_l1, do: updated_user.district_l1.name),
-            district_l2: if(updated_user.district_l2, do: updated_user.district_l2.name),
-            district_l3: if(updated_user.district_l3, do: updated_user.district_l3.name)
-          }
+          user: location_payload(updated_user)
         })
 
-      {:error, :state_change_cooldown, message} ->
+      {:error, :state_change_cooldown, message, next_eligible_at} ->
         conn
         |> put_status(:unprocessable_entity)
-        |> json(%{status: "error", error: "state_change_cooldown", message: message})
+        |> json(%{
+          status: "error",
+          code: "STATE_LOCKED",
+          error: "state_change_cooldown",
+          message: message,
+          next_eligible_at: iso8601(next_eligible_at)
+        })
+
+      {:error, :invalid_state_for_country, message} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{
+          status: "error",
+          code: "STATE_COUNTRY_MISMATCH",
+          error: "invalid_state_for_country",
+          message: message
+        })
+
+      {:error, :street_requires_state, message} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{
+          status: "error",
+          code: "STATE_REQUIRED",
+          error: "street_requires_state",
+          message: message
+        })
 
       {:error, %Ecto.Changeset{} = changeset} ->
         conn
@@ -286,6 +310,38 @@ defmodule KollectiveWeb.UserController do
         conn
         |> put_status(:bad_request)
         |> json(%{status: "error", error: "location_update_failed", message: to_string(reason)})
+    end
+  end
+
+  @doc """
+  POST /api/v1/user/location/reset
+  Clears the street address, city, and political boundaries while keeping the
+  saved state/province. Records a `street_address_reset` audit entry.
+  """
+  def reset_location(conn, _params) do
+    user = conn.assigns.current_user
+
+    case Accounts.reset_street_address(user) do
+      {:ok, updated_user} ->
+        updated_user = Users.load_user_districts(updated_user)
+
+        conn
+        |> put_status(:ok)
+        |> json(%{
+          status: "success",
+          message: "Street address and political boundaries reset.",
+          user: location_payload(updated_user)
+        })
+
+      {:error, :state_required, message} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{status: "error", code: "STATE_REQUIRED", message: message})
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(KollectiveWeb.ChangesetJSON.error(%{changeset: changeset}))
     end
   end
 
@@ -322,5 +378,42 @@ defmodule KollectiveWeb.UserController do
         |> put_status(:bad_request)
         |> json(%{status: "error", error: "location_clear_failed", message: reason})
     end
+  end
+
+  defp location_payload(updated_user) do
+    %{
+      id: updated_user.id,
+      street_address: updated_user.street_address,
+      location: updated_user.location,
+      country: updated_user.country,
+      state: updated_user.state,
+      state_updated_at: updated_user.state_updated_at,
+      state_locked: Kollective.Accounts.User.state_locked?(updated_user),
+      state_unlock_at: iso8601(Kollective.Accounts.User.state_unlock_at(updated_user)),
+      county: updated_user.county,
+      city_id: updated_user.city_id,
+      city_name: updated_user.city_name,
+      district_l1: if(updated_user.district_l1, do: updated_user.district_l1.name),
+      district_l2: if(updated_user.district_l2, do: updated_user.district_l2.name),
+      district_l3: if(updated_user.district_l3, do: updated_user.district_l3.name)
+    }
+  end
+
+  defp iso8601(%DateTime{} = value), do: DateTime.to_iso8601(value)
+  defp iso8601(_), do: nil
+
+  defp blank_state?(user) do
+    state = user.state
+    is_nil(state) or String.trim(to_string(state)) == ""
+  end
+
+  defp state_required_response(conn) do
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{
+      status: "error",
+      code: "STATE_REQUIRED",
+      message: "Select and save your State / Province before entering a Street Address."
+    })
   end
 end

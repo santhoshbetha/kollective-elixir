@@ -207,6 +207,8 @@ defmodule Kollective.Accounts.User do
 
     has_many(:followers, through: [:follower_relationships, :source])
 
+    has_many(:location_histories, Kollective.Accounts.UserLocationHistory)
+
     # 4. Blocking Logic (Outbound "block" type)
     # Block is an outbound action
     has_many(:block_relationships, Kollective.Accounts.UserRelationship,
@@ -722,6 +724,29 @@ defmodule Kollective.Accounts.User do
   # Profile Updates
   def dm_privacy_tiers, do: @dm_privacy_tiers
 
+  @state_lock_days 180
+
+  @doc "Number of days a saved state/province remains locked."
+  def state_lock_days, do: @state_lock_days
+
+  @doc "True while the user is inside the 6-month state change cooldown window."
+  def state_locked?(%__MODULE__{state_updated_at: nil}), do: false
+
+  def state_locked?(%__MODULE__{state_updated_at: %DateTime{} = updated_at}) do
+    DateTime.diff(DateTime.utc_now(), updated_at, :second) < @state_lock_days * 86_400
+  end
+
+  def state_locked?(_), do: false
+
+  @doc "Timestamp when the current state becomes changeable again."
+  def state_unlock_at(%__MODULE__{state_updated_at: nil}), do: nil
+
+  def state_unlock_at(%__MODULE__{state_updated_at: %DateTime{} = updated_at}) do
+    DateTime.add(updated_at, @state_lock_days * 86_400, :second)
+  end
+
+  def state_unlock_at(_), do: nil
+
   def profile_changeset(%__MODULE__{} = user, attrs) do
     attrs = normalize_profile_attrs(attrs)
 
@@ -889,10 +914,12 @@ defmodule Kollective.Accounts.User do
       :street_address,
       :country,
       :state,
+      :origin_state,
       :state_updated_at,
       :metadata,
       :county,
       :city_id,
+      :city_name,
       :district_l1_id,
       :district_l2_id,
       :district_l3_id,
@@ -900,6 +927,23 @@ defmodule Kollective.Accounts.User do
     ])
     # Guard: If street address is provided, validate complete 3-tier concentric district stack
     |> validate_complete_political_stack()
+    |> validate_street_requires_state()
+  end
+
+  defp validate_street_requires_state(changeset) do
+    street = get_field(changeset, :street_address)
+    state = get_field(changeset, :state)
+
+    if street && String.trim(to_string(street)) != "" &&
+         (state == nil or String.trim(to_string(state)) == "") do
+      add_error(
+        changeset,
+        :street_address,
+        "Select and save your State / Province before entering a Street Address."
+      )
+    else
+      changeset
+    end
   end
 
   @doc """

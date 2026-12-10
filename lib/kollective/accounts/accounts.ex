@@ -8,6 +8,8 @@ defmodule Kollective.Accounts.Accounts do
 
   alias Ecto.Multi
   alias Kollective.Accounts.{User, UserToken, UserNotifier}
+  alias Kollective.Accounts.UserLocationHistory
+  alias Kollective.Locations.CountryStates
   alias Kollective.Chats.Participant
   alias Kollective.Accounts.UserRelationship
   alias Kollective.Schemas.ULIDType
@@ -1086,146 +1088,278 @@ defmodule Kollective.Accounts.Accounts do
   defp parse_float_coord(_), do: :error
 
   def update_political_location(user, attrs) do
-    new_state = attrs["state"]
-    changing_state? = new_state != nil && new_state != "" && new_state != user.state
+    new_state = normalize_optional_string(attrs["state"])
+    current_state = normalize_optional_string(user.state)
+    country = CountryStates.normalize_country(attrs["country"] || user.country || "US")
 
-    last_updated_at = user.state_updated_at
+    changing_state? = new_state != nil and new_state != current_state
+    initial_state_set? = current_state == nil and new_state != nil
+    street = street_from_attrs(attrs)
 
-    # 30-day cooldown constraint (30 * 86,400 seconds)
-    cooldown_seconds = 30 * 86400
+    cond do
+      changing_state? and not CountryStates.valid_state?(country, new_state) ->
+        {:error, :invalid_state_for_country,
+         "Selected state/province does not belong to #{country}."}
 
-    can_change_state? =
-      cond do
-        not changing_state? ->
-          true
+      changing_state? and not initial_state_set? and User.state_locked?(user) ->
+        {:error, :state_change_cooldown, state_lock_message(user), User.state_unlock_at(user)}
 
-        is_nil(last_updated_at) ->
-          true
+      street != nil and current_state == nil and not initial_state_set? ->
+        {:error, :street_requires_state,
+         "Select and save your State / Province before entering a Street Address."}
 
-        true ->
-          diff = DateTime.diff(DateTime.utc_now(), last_updated_at, :second)
-          diff >= cooldown_seconds
+      true ->
+        do_political_location_update(
+          user,
+          attrs,
+          country,
+          new_state,
+          changing_state?,
+          initial_state_set?,
+          street
+        )
+    end
+  end
+
+  @doc """
+  Clears the saved street address, city, and political districts while keeping
+  the user's state/province intact. Writes a `street_address_reset` audit row.
+  """
+  def reset_street_address(%User{} = user) do
+    if normalize_optional_string(user.state) == nil do
+      {:error, :state_required,
+       "Select and save your State / Province before entering a Street Address."}
+    else
+      history_attrs =
+        history_snapshot(user, user.state, "street_address_reset")
+
+      clear_attrs = %{
+        "street_address" => nil,
+        "city_name" => nil,
+        "city_id" => nil,
+        "county" => nil,
+        "location" => nil,
+        "district_l1_id" => nil,
+        "district_l2_id" => nil,
+        "district_l3_id" => nil
+      }
+
+      Multi.new()
+      |> Multi.update(:user, User.political_location_changeset(user, clear_attrs))
+      |> Multi.insert(
+        :location_history,
+        UserLocationHistory.changeset(%UserLocationHistory{}, history_attrs)
+      )
+      |> Repo.transaction()
+      |> case do
+        {:ok, %{user: updated_user}} -> {:ok, updated_user}
+        {:error, :user, changeset, _} -> {:error, changeset}
+        {:error, _step, changeset, _} -> {:error, changeset}
+      end
+    end
+  end
+
+  defp do_political_location_update(
+         user,
+         attrs,
+         country,
+         new_state,
+         changing_state?,
+         initial_state_set?,
+         street
+       ) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    current_state = normalize_optional_string(user.state)
+
+    {enriched_attrs, history_reason} =
+      if changing_state? do
+        # State changes intentionally invalidate the old local geography so the
+        # user must resolve a fresh street address inside the new state.
+        reset_attrs = %{
+          "country" => country,
+          "state" => new_state,
+          "origin_state" => new_state,
+          "state_updated_at" => now,
+          "street_address" => nil,
+          "county" => nil,
+          "city_id" => nil,
+          "city_name" => nil,
+          "district_l1_id" => nil,
+          "district_l2_id" => nil,
+          "district_l3_id" => nil,
+          "location" => nil
+        }
+
+        reason =
+          if initial_state_set?, do: "initial_state_set", else: "state_changed_after_cooldown"
+
+        {reset_attrs, reason}
+      else
+        {normal_location_attrs(user, attrs, country, street), nil}
       end
 
-    if changing_state? and not can_change_state? do
-      seconds_passed = DateTime.diff(DateTime.utc_now(), last_updated_at, :second)
-      remaining_seconds = cooldown_seconds - seconds_passed
-      remaining_days = max(1, Float.ceil(remaining_seconds / 86400) |> trunc())
+    multi =
+      Multi.new()
+      |> Multi.update(:user, User.political_location_changeset(user, enriched_attrs))
 
-      {:error, :state_change_cooldown,
-       "State can only be changed once per month. Next change available in #{remaining_days} day(s)."}
-    else
-      country = attrs["country"] || user.country || "US"
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
+    multi =
+      if history_reason do
+        history_attrs =
+          history_snapshot(user, new_state || current_state, history_reason)
 
-      street =
-        attrs["street_address"] || attrs["street"] ||
-          if(!changing_state?, do: user.street_address, else: nil)
+        Multi.insert(
+          multi,
+          :location_history,
+          UserLocationHistory.changeset(%UserLocationHistory{}, history_attrs)
+        )
+      else
+        multi
+      end
 
-      raw_lon = attrs["exact_lon"] || attrs["lng"] || attrs["longitude"]
-      raw_lat = attrs["exact_lat"] || attrs["lat"] || attrs["latitude"]
+    case Repo.transaction(multi) do
+      {:ok, %{user: updated_user}} -> {:ok, updated_user}
+      {:error, :user, changeset, _} -> {:error, changeset}
+      {:error, _step, changeset, _} -> {:error, changeset}
+    end
+  end
 
-      has_new_loc? = street != nil || (raw_lon != nil && raw_lat != nil)
+  defp normal_location_attrs(user, attrs, country, street) do
+    raw_lon = attrs["exact_lon"] || attrs["lng"] || attrs["longitude"]
+    raw_lat = attrs["exact_lat"] || attrs["lat"] || attrs["latitude"]
 
-      enriched_attrs =
-        if changing_state? and not has_new_loc? do
-          # Reset street address, city, and resolved district stack on state change if no new location is provided
-          %{
-            "country" => country,
-            "state" => new_state,
-            "state_updated_at" => now,
-            "street_address" => nil,
-            "county" => nil,
-            "city_id" => nil,
-            "district_l1_id" => nil,
-            "district_l2_id" => nil,
-            "district_l3_id" => nil,
-            "location" => nil
-          }
-        else
-          # 1. Parse high-precision coordinates passed or extract via geocoding if street is provided
-          {lon, lat, geo_state, geo_county} =
-            if ((is_nil(raw_lon) or is_nil(raw_lat)) and street) && country == "US" do
-              city_name = resolve_user_city_name(attrs, user)
+    {lon, lat, geo_state, geo_county} =
+      if (is_nil(raw_lon) or is_nil(raw_lat)) and street and country == "US" do
+        city_name = resolve_user_city_name(attrs, user)
 
-              if city_name do
-                geo_client =
-                  Application.get_env(
-                    :kollective,
-                    :geospatial_client,
-                    Kollective.External.GeospatialService
-                  )
+        if city_name do
+          geo_client =
+            Application.get_env(
+              :kollective,
+              :geospatial_client,
+              Kollective.External.GeospatialService
+            )
 
-                case geo_client.geocode_us_address(street, city_name) do
-                  {:ok, geo_data} ->
-                    {
-                      get_geo_prop(geo_data, :lon),
-                      get_geo_prop(geo_data, :lat),
-                      get_geo_prop(geo_data, :state),
-                      get_geo_prop(geo_data, :county)
-                    }
+          case geo_client.geocode_us_address(street, city_name) do
+            {:ok, geo_data} ->
+              {
+                get_geo_prop(geo_data, :lon),
+                get_geo_prop(geo_data, :lat),
+                get_geo_prop(geo_data, :state),
+                get_geo_prop(geo_data, :county)
+              }
 
-                  _ ->
-                    {raw_lon, raw_lat, nil, nil}
-                end
-              else
-                {raw_lon, raw_lat, nil, nil}
-              end
-            else
+            _ ->
               {raw_lon, raw_lat, nil, nil}
-            end
-
-          # 2. Extract and format the administrative district string (County/District)
-          geo_meta = attrs["geocoder_metadata"] || %{}
-
-          raw_admin =
-            geo_meta["county"] || geo_meta["district"] || geo_county || attrs["county"] ||
-              attrs["district"]
-
-          # Clean the administrative district/county name
-          clean_admin =
-            if raw_admin do
-              raw_admin
-              |> to_string()
-              |> String.replace(~r/\b(County|District)\b/i, "")
-              |> String.trim()
-            else
-              if(!changing_state?, do: user.county, else: nil)
-            end
-
-          # 3. Compute spatial intersections on-demand using PostGIS GIST indexes
-          l1_dist = Locations.find_district_by_coords(lon, lat, 1, country)
-          l2_dist = Locations.find_district_by_coords(lon, lat, 2, country)
-          l3_dist = Locations.find_district_by_coords(lon, lat, 3, country)
-
-          # 4. Generate FUZZY coordinates for user safety & privacy
-          fuzzy_location =
-            case fuzz_coordinates(lat, lon) do
-              {:ok, _flat, _flon, wkt} -> wkt
-              _ -> if(!changing_state?, do: user.location, else: nil)
-            end
-
-          state_val = new_state || geo_state || user.state
-
-          base = %{
-            "country" => country,
-            "state" => state_val,
-            "street_address" => street,
-            "county" => clean_admin,
-            "city_id" => attrs["city_id"] || attrs["origin_city_id"] || user.city_id,
-            "district_l1_id" =>
-              (l1_dist && l1_dist.id) || attrs["district_l1_id"] || user.district_l1_id,
-            "district_l2_id" =>
-              (l2_dist && l2_dist.id) || attrs["district_l2_id"] || user.district_l2_id,
-            "district_l3_id" =>
-              (l3_dist && l3_dist.id) || attrs["district_l3_id"] || user.district_l3_id,
-            "location" => fuzzy_location
-          }
+          end
+        else
+          {raw_lon, raw_lat, nil, nil}
         end
+      else
+        {raw_lon, raw_lat, nil, nil}
+      end
 
-      user
-      |> User.political_location_changeset(enriched_attrs)
-      |> Repo.update()
+    geo_meta = attrs["geocoder_metadata"] || %{}
+
+    raw_admin =
+      geo_meta["county"] || geo_meta["district"] || geo_county || attrs["county"] ||
+        attrs["district"]
+
+    clean_admin =
+      if raw_admin do
+        raw_admin
+        |> to_string()
+        |> String.replace(~r/\b(County|District)\b/i, "")
+        |> String.trim()
+      else
+        user.county
+      end
+
+    {l1_dist, l2_dist, l3_dist} =
+      if lon && lat do
+        {
+          Locations.find_district_by_coords(lon, lat, 1, country),
+          Locations.find_district_by_coords(lon, lat, 2, country),
+          Locations.find_district_by_coords(lon, lat, 3, country)
+        }
+      else
+        {nil, nil, nil}
+      end
+
+    fuzzy_location =
+      if lon && lat do
+        case fuzz_coordinates(lat, lon) do
+          {:ok, _flat, _flon, wkt} -> wkt
+          _ -> user.location
+        end
+      else
+        user.location
+      end
+
+    state_val =
+      normalize_optional_string(attrs["state"]) || geo_state ||
+        normalize_optional_string(user.state)
+
+    city_name =
+      normalize_optional_string(attrs["city_name"]) || normalize_optional_string(attrs["city"]) ||
+        user.city_name
+
+    %{
+      "country" => country,
+      "state" => state_val,
+      "origin_state" => state_val,
+      "street_address" => street || user.street_address,
+      "county" => clean_admin,
+      "city_id" => attrs["city_id"] || attrs["origin_city_id"] || user.city_id,
+      "city_name" => city_name,
+      "district_l1_id" =>
+        (l1_dist && l1_dist.id) || attrs["district_l1_id"] || user.district_l1_id,
+      "district_l2_id" =>
+        (l2_dist && l2_dist.id) || attrs["district_l2_id"] || user.district_l2_id,
+      "district_l3_id" =>
+        (l3_dist && l3_dist.id) || attrs["district_l3_id"] || user.district_l3_id,
+      "location" => fuzzy_location
+    }
+  end
+
+  defp history_snapshot(user, new_state, reason) do
+    %{
+      user_id: user.id,
+      previous_state: normalize_optional_string(user.state),
+      new_state: normalize_optional_string(new_state),
+      previous_street_address: user.street_address,
+      previous_city: user.city_name,
+      previous_districts: %{
+        "origin_district_l1" => user.district_l1_id,
+        "origin_district_l2" => user.district_l2_id,
+        "origin_district_l3" => user.district_l3_id
+      },
+      change_reason: reason
+    }
+  end
+
+  defp state_lock_message(user) do
+    unlock_at = User.state_unlock_at(user)
+
+    formatted =
+      case unlock_at do
+        %DateTime{} = dt -> Calendar.strftime(dt, "%B %d, %Y")
+        _ -> "the end of the 6-month lock window"
+      end
+
+    "Your state is locked for 6 months. You can change it again after #{formatted}."
+  end
+
+  defp street_from_attrs(attrs) do
+    normalize_optional_string(attrs["street_address"]) ||
+      normalize_optional_string(attrs["street"])
+  end
+
+  defp normalize_optional_string(nil), do: nil
+
+  defp normalize_optional_string(value) do
+    case value |> to_string() |> String.trim() do
+      "" -> nil
+      trimmed -> trimmed
     end
   end
 
@@ -1276,7 +1410,8 @@ defmodule Kollective.Accounts.Accounts do
       district_l2_id: nil,
       district_l3_id: nil,
       city_id: nil,
-      state: nil
+      state: nil,
+      state_updated_at: nil
     })
     |> Repo.update()
   end

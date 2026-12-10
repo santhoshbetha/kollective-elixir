@@ -116,6 +116,8 @@ defmodule KollectiveWeb.AccountJSON do
       country: user.country,
       city_name: human_location(user.city_name),
       state_updated_at: user.state_updated_at,
+      state_locked: User.state_locked?(user),
+      state_unlock_at: iso8601(User.state_unlock_at(user)),
       dm_privacy: user.dm_privacy || "everyone",
       can_message: false,
       type: to_string(user.type || :citizen),
@@ -302,6 +304,9 @@ defmodule KollectiveWeb.AccountJSON do
       verified_title: Map.get(user, :verified_title),
       city_name: human_location(Map.get(user, :city_name)),
       state: Map.get(user, :state),
+      state_updated_at: Map.get(user, :state_updated_at),
+      state_locked: User.state_locked?(user),
+      state_unlock_at: iso8601(User.state_unlock_at(user)),
       country: Map.get(user, :country),
       district_l1_id: Map.get(user, :district_l1_id),
       district_l2_id: Map.get(user, :district_l2_id),
@@ -644,6 +649,9 @@ defmodule KollectiveWeb.AccountJSON do
   defp append_cache_version(url, _), do: url
 
   # Raw PostGIS WKT must never be surfaced as a city/location label.
+  defp iso8601(%DateTime{} = value), do: DateTime.to_iso8601(value)
+  defp iso8601(_), do: nil
+
   defp human_location(value) when is_binary(value) do
     trimmed = String.trim(value)
 

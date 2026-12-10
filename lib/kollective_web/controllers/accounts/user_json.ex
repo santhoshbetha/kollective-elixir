@@ -57,6 +57,12 @@ defmodule KollectiveWeb.UserJSON do
       city_name: user.city_name || (Ecto.assoc_loaded?(user.city) && user.city && user.city.name),
       state: user.state,
       state_updated_at: user.state_updated_at,
+      state_locked: Kollective.Accounts.User.state_locked?(user),
+      state_unlock_at:
+        case Kollective.Accounts.User.state_unlock_at(user) do
+          %DateTime{} = dt -> DateTime.to_iso8601(dt)
+          _ -> nil
+        end,
       country: user.country,
       country_code: user.country,
       street_address: user.street_address,

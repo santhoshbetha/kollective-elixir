@@ -80,6 +80,14 @@ defmodule KollectiveWeb.UserLocationTest do
         "password" => "SuperSecretPassword123"
       })
 
+    {:ok, user} =
+      user
+      |> Ecto.Changeset.change(
+        state: "TX",
+        state_updated_at: DateTime.utc_now() |> DateTime.truncate(:second)
+      )
+      |> Repo.update()
+
     authed_conn = authenticate_conn(conn, user)
     {:ok, conn: authed_conn, user: user, city: city, expected_l3_id: l3_id}
   end

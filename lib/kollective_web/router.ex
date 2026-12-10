@@ -100,6 +100,7 @@ defmodule KollectiveWeb.Router do
     patch("/user/location", UserController, :update_location)
     put("/me/political-location", UserController, :update_location)
     patch("/me/political-location", UserController, :update_location)
+    post("/user/location/reset", UserController, :reset_location)
     delete("/user/location", UserController, :delete_location)
   end
 
