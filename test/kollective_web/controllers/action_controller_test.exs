@@ -25,7 +25,16 @@ defmodule KollectiveWeb.ActionControllerTest do
       user: user
     } do
       city = insert(:city)
-      user = user |> Ecto.Changeset.change(%{city_id: city.id}) |> Kollective.Repo.update!()
+
+      user =
+        user
+        |> Ecto.Changeset.change(%{
+          city_id: city.id,
+          street_address: "100 Congress Ave",
+          city_name: "Austin"
+        })
+        |> Kollective.Repo.update!()
+
       conn = assign(conn, :current_user, user)
 
       # Insert events with collective action categories
@@ -232,6 +241,30 @@ defmodule KollectiveWeb.ActionControllerTest do
       assert response["data"]["category"] == "protest"
     end
 
+    test "POST /api/v1/actions rejects national targeting for citizens", %{conn: conn} do
+      params = %{
+        "event" => %{
+          "title" => "Citizen National Campaign",
+          "description" => "Should be rejected.",
+          "category" => "protest",
+          "participation_format" => "in_person",
+          "join_mode" => "free",
+          "location_name" => "Main Plaza",
+          "street" => "789 Plaza St",
+          "target_scope" => "country",
+          "start_time" =>
+            DateTime.utc_now() |> DateTime.add(7200, :second) |> DateTime.to_iso8601()
+        }
+      }
+
+      response =
+        conn
+        |> post(~p"/api/v1/actions", params)
+        |> json_response(422)
+
+      assert response["errors"]["target_scope"]
+    end
+
     test "POST /api/v1/actions allows creating an online action without physical venue or address",
          %{
            conn: conn
@@ -288,25 +321,26 @@ defmodule KollectiveWeb.ActionControllerTest do
                Map.has_key?(response["errors"], "street")
     end
 
-    test "GET /api/v1/actions filters by 60-mile radius PostGIS boundary for local vs state vs country",
+    test "GET /api/v1/actions applies the unified local/state/national tiers",
          %{
            conn: conn,
            user: user
          } do
-      # Set user location in Austin, TX
+      # Austin resident with a real street address and city.
       user =
         user
         |> Ecto.Changeset.change(%{
-          location: "POINT(-97.7431 30.2672)",
           state: "TX",
           country: "US",
-          city_id: nil
+          city_id: nil,
+          city_name: "Austin",
+          street_address: "100 Congress Ave"
         })
         |> Kollective.Repo.update!()
 
       conn = assign(conn, :current_user, user)
 
-      # Action 1: Austin, TX (0 miles away - strictly local)
+      # Action 1: Austin, TX (same city + state → Local)
       local_action =
         insert(:event,
           user: user,
@@ -314,14 +348,14 @@ defmodule KollectiveWeb.ActionControllerTest do
           target_scope: :local,
           title: "Austin Housing Rights Rally",
           event_status: "published",
+          city_name: "Austin",
           origin_state: "TX",
           origin_country: "US",
           timezone: "UTC",
-          start_time: DateTime.utc_now() |> DateTime.add(86400, :second),
-          location: %Geo.Point{coordinates: {-97.7431, 30.2672}, srid: 4326}
+          start_time: DateTime.utc_now() |> DateTime.add(86400, :second)
         )
 
-      # Action 2: San Antonio, TX (~75 miles away - outside 60-mile local radius, but in TX)
+      # Action 2: San Antonio, TX (same state, other city → State)
       state_action =
         insert(:event,
           user: user,
@@ -329,29 +363,29 @@ defmodule KollectiveWeb.ActionControllerTest do
           target_scope: :state,
           title: "San Antonio Workers Assembly",
           event_status: "published",
+          city_name: "San Antonio",
           origin_state: "TX",
           origin_country: "US",
           timezone: "UTC",
-          start_time: DateTime.utc_now() |> DateTime.add(86400 * 2, :second),
-          location: %Geo.Point{coordinates: {-98.4936, 29.4241}, srid: 4326}
+          start_time: DateTime.utc_now() |> DateTime.add(86400 * 2, :second)
         )
 
-      # Action 3: San Francisco, CA (out of state - country/world level)
+      # Action 3: San Francisco, CA (other state → National)
       country_action =
         insert(:event,
           user: user,
           category: "town_hall",
-          target_scope: :world,
+          target_scope: :country,
           title: "Pacific Coastal Ecology Forum",
           event_status: "published",
+          city_name: "San Francisco",
           origin_state: "CA",
           origin_country: "US",
           timezone: "UTC",
-          start_time: DateTime.utc_now() |> DateTime.add(86400 * 3, :second),
-          location: %Geo.Point{coordinates: {-122.4194, 37.7749}, srid: 4326}
+          start_time: DateTime.utc_now() |> DateTime.add(86400 * 3, :second)
         )
 
-      # 1. Local scope: only Austin action within 60 miles
+      # 1. Local scope: only the Austin action
       local_resp =
         conn
         |> get(~p"/api/v1/actions", %{"scope" => "local"})
@@ -362,27 +396,38 @@ defmodule KollectiveWeb.ActionControllerTest do
       refute to_string(state_action.id) in local_ids
       refute to_string(country_action.id) in local_ids
 
-      # 2. State scope: both Austin and San Antonio actions (in TX), not CA
+      # 2. State scope: rest of Texas (excludes Local, excludes CA)
       state_resp =
         conn
         |> get(~p"/api/v1/actions", %{"scope" => "state"})
         |> json_response(200)
 
       state_ids = Enum.map(state_resp["data"], & &1["id"])
-      assert to_string(local_action.id) in state_ids
+      refute to_string(local_action.id) in state_ids
       assert to_string(state_action.id) in state_ids
       refute to_string(country_action.id) in state_ids
 
-      # 3. Country scope: all three actions within US
-      country_resp =
+      # 3. National scope: other states only (CA), excluding the user's own state
+      national_resp =
         conn
-        |> get(~p"/api/v1/actions", %{"scope" => "country"})
+        |> get(~p"/api/v1/actions", %{"scope" => "national"})
         |> json_response(200)
 
-      country_ids = Enum.map(country_resp["data"], & &1["id"])
-      assert to_string(local_action.id) in country_ids
-      assert to_string(state_action.id) in country_ids
-      assert to_string(country_action.id) in country_ids
+      national_ids = Enum.map(national_resp["data"], & &1["id"])
+      refute to_string(local_action.id) in national_ids
+      refute to_string(state_action.id) in national_ids
+      assert to_string(country_action.id) in national_ids
+
+      # 4. All scope: every domestic action
+      all_resp =
+        conn
+        |> get(~p"/api/v1/actions", %{"scope" => "all"})
+        |> json_response(200)
+
+      all_ids = Enum.map(all_resp["data"], & &1["id"])
+      assert to_string(local_action.id) in all_ids
+      assert to_string(state_action.id) in all_ids
+      assert to_string(country_action.id) in all_ids
     end
 
     test "GET /api/v1/actions/:id returns action details", %{conn: conn, user: user} do

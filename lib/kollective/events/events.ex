@@ -237,25 +237,58 @@ defmodule Kollective.Events.Events do
 
   # ─── THE DEFINITIVE GEOGRAPHIC TARGETING VERIFIER ───
   defp validate_and_fix_targeting(changeset, attrs, user) do
-    # Determine if this action is authorized on behalf of a managed corporate profile
-    organization_id = Ecto.Changeset.get_field(changeset, :organization_id)
-    is_managed_org? = not is_nil(organization_id) and organization_id != ""
-
     case user.type do
-      :citizen when not is_managed_org? ->
-        # ─── CITIZEN SECURITY SHIELD ───
-        # Strip custom parameter overrides; strictly force values to lock onto their physical home base
-        changeset
-        |> Ecto.Changeset.put_change(:origin_country, user.country || "US")
-        |> Ecto.Changeset.put_change(
-          :origin_state,
-          user.state || Map.get(attrs, "origin_state") || Map.get(attrs, :origin_state)
-        )
-        # Standard city relation foreign key matching your schema
-        |> Ecto.Changeset.put_change(:origin_city_id, user.city_id)
-        |> Ecto.Changeset.put_change(:origin_district_l1, user.district_l1_id)
-        |> Ecto.Changeset.put_change(:origin_district_l2, user.district_l2_id)
-        |> Ecto.Changeset.put_change(:origin_district_l3, user.district_l3_id)
+      :citizen ->
+        target_scope = Ecto.Changeset.get_field(changeset, :target_scope) || :local
+        metadata = Ecto.Changeset.get_field(changeset, :metadata) || %{}
+
+        requested_target_state =
+          safe_trim(
+            metadata["target_state"] ||
+              Map.get(attrs, "target_state") ||
+              Map.get(attrs, :target_state)
+          )
+
+        user_state = safe_trim(user.state)
+
+        cond do
+          target_scope in [:country, :world] ->
+            Ecto.Changeset.add_error(
+              changeset,
+              :target_scope,
+              "National targeting is available to scholar, journalist, activist, and organization accounts."
+            )
+
+          target_scope == :state and is_nil(user_state) ->
+            Ecto.Changeset.add_error(
+              changeset,
+              :target_scope,
+              "Set your State / Province before creating a state-targeted event."
+            )
+
+          not is_nil(requested_target_state) and not is_nil(user_state) and
+              normalize_state_code(requested_target_state) != normalize_state_code(user_state) ->
+            Ecto.Changeset.add_error(
+              changeset,
+              :target_scope,
+              "Citizen accounts can target only their own state or local constituencies."
+            )
+
+          true ->
+            # ─── CITIZEN SECURITY SHIELD ───
+            # Strip custom parameter overrides; strictly force values to lock onto their physical home base
+            changeset
+            |> Ecto.Changeset.put_change(:origin_country, user.country || "US")
+            |> Ecto.Changeset.put_change(
+              :origin_state,
+              user_state || Map.get(attrs, "origin_state")
+            )
+            # Standard city relation foreign key matching your schema
+            |> Ecto.Changeset.put_change(:origin_city_id, user.city_id)
+            |> Ecto.Changeset.put_change(:origin_district_l1, user.district_l1_id)
+            |> Ecto.Changeset.put_change(:origin_district_l2, user.district_l2_id)
+            |> Ecto.Changeset.put_change(:origin_district_l3, user.district_l3_id)
+        end
 
       _privileged_or_org_actor ->
         # ─── PRIVILEGED ACTOR DECORATOR ───
@@ -2081,8 +2114,17 @@ defmodule Kollective.Events.Events do
   """
   def filter_events_by_national_scope(query, %User{} = user) do
     country_dynamic = country_scope_dynamic(user)
+    national_target = dynamic([e], e.target_scope == :country)
 
-    from(e in query, where: ^country_dynamic, where: ^non_state_dynamic(user))
+    condition =
+      case state_scope_dynamic(user) do
+        nil -> dynamic([e], true)
+        state_dynamic -> dynamic([e], not (^state_dynamic) or ^national_target)
+      end
+
+    # Other states when the viewer has a state, plus explicitly national-targeted
+    # events regardless of where they are physically located.
+    from(e in query, where: ^country_dynamic, where: ^condition)
   end
 
   def filter_events_by_national_scope(query, _user), do: query
@@ -2096,7 +2138,7 @@ defmodule Kollective.Events.Events do
       "local" -> filter_events_by_local_jurisdictions(query, user)
       "state" -> filter_events_by_state_scope(query, user)
       "national" -> filter_events_by_national_scope(query, user)
-      _ -> query
+      _ -> from(e in query, where: ^country_scope_dynamic(user))
     end
   end
 
@@ -2204,15 +2246,6 @@ defmodule Kollective.Events.Events do
   end
 
   defp state_scope_dynamic(_), do: nil
-
-  defp non_state_dynamic(%User{} = user) do
-    case state_scope_dynamic(user) do
-      nil -> dynamic([e], true)
-      state_dynamic -> dynamic([e], not (^state_dynamic))
-    end
-  end
-
-  defp non_state_dynamic(_), do: dynamic([e], true)
 
   defp country_scope_dynamic(%User{} = user) do
     tokens = country_tokens(safe_trim(user.country) || "US")
@@ -2785,9 +2818,6 @@ defmodule Kollective.Events.Events do
   the viewer's physical home base parameters or geometric coordinates .
   """
   def list_collective_actions(%Kollective.Accounts.User{} = user, category_tab, scope_toggle) do
-    # Precise 60 miles boundary sweep radius (96,560 meters)
-    radius_meters = 96560
-
     # 1. Base Query: Restrict results to active, published collective action models
     # Filter out regular timeline posts and standard informational calendar entries
     base_query =
@@ -2806,111 +2836,13 @@ defmodule Kollective.Events.Events do
         else: base_query
 
     # 3. STEP 3: TIERED GEOGRAPHY BOUNDARY FILTER MATRIX
-    # Coordinates your "Local / State / Country" sliding panel widget parameters
+    # Shares the exact ALL / LOCAL / STATE / NATIONAL contract used by Discover Events.
     query =
-      case scope_toggle do
-        "country" ->
-          # Broadest Scope: Restrict content strictly to the citizen's sovereign country borders
-          from(e in query, where: e.origin_country == ^user.country)
-
-        "state" ->
-          # Regional Scope: Restrict content strictly to the citizen's administrative state line boundaries
-          from(e in query,
-            where: e.origin_state == ^user.state and e.origin_country == ^user.country
-          )
-
-        "world" ->
-          from(e in query, where: e.target_scope == :world)
-
-        "local" ->
-          # Grassroots Local Scope: Fall back to shared structural political districts,
-          # municipal city boundaries, OR a precise 60-mile physical radius sweep
-          conditions = []
-
-          conditions =
-            if user.city_id,
-              do: [dynamic([e], e.origin_city_id == ^user.city_id) | conditions],
-              else: conditions
-
-          conditions =
-            if user.district_l1_id && user.state,
-              do: [
-                dynamic(
-                  [e],
-                  e.origin_district_l1 == ^user.district_l1_id and e.origin_state == ^user.state
-                )
-                | conditions
-              ],
-              else: conditions
-
-          conditions =
-            if user.district_l2_id && user.state,
-              do: [
-                dynamic(
-                  [e],
-                  e.origin_district_l2 == ^user.district_l2_id and e.origin_state == ^user.state
-                )
-                | conditions
-              ],
-              else: conditions
-
-          conditions =
-            if user.district_l3_id && user.state,
-              do: [
-                dynamic(
-                  [e],
-                  e.origin_district_l3 == ^user.district_l3_id and e.origin_state == ^user.state
-                )
-                | conditions
-              ],
-              else: conditions
-
-          user_geo =
-            cond do
-              match?(%Geo.Point{}, user.location) ->
-                %{user.location | srid: 4326}
-
-              is_binary(user.location) and
-                  String.starts_with?(String.upcase(String.trim(user.location)), "POINT(") ->
-                case Geo.WKT.decode(user.location) do
-                  {:ok, %Geo.Point{} = point} -> %{point | srid: 4326}
-                  _ -> nil
-                end
-
-              true ->
-                nil
-            end
-
-          conditions =
-            if user_geo do
-              [
-                dynamic(
-                  [e],
-                  not is_nil(e.location) and
-                    fragment(
-                      "ST_DWithin(?::geography, ?::geography, ?)",
-                      e.location,
-                      ^user_geo,
-                      ^radius_meters
-                    )
-                )
-                | conditions
-              ]
-            else
-              conditions
-            end
-
-          if conditions == [] do
-            from(e in query, where: false)
-          else
-            or_conditions =
-              Enum.reduce(conditions, fn cond_expr, acc -> dynamic([e], ^cond_expr or ^acc) end)
-
-            from(e in query, where: ^or_conditions)
-          end
-
-        _all_fallback ->
-          query
+      case to_string(scope_toggle || "all") do
+        "local" -> filter_events_by_local_jurisdictions(query, user)
+        "state" -> filter_events_by_state_scope(query, user)
+        "national" -> filter_events_by_national_scope(query, user)
+        _ -> from(e in query, where: ^country_scope_dynamic(user))
       end
 
     # 4. EXECUTE B-TREE TIMELINE RETRIEVAL PASS

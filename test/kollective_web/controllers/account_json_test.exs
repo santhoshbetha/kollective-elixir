@@ -9,6 +9,27 @@ defmodule KollectiveWeb.AccountJSONTest do
   end
 
   describe "profile_data/1" do
+    test "exposes saved street address and location fields for scope gating", %{
+      user: user
+    } do
+      user =
+        user
+        |> Ecto.Changeset.change(%{
+          street_address: "100 Congress Ave",
+          state: "TX",
+          city_name: "Austin"
+        })
+        |> Kollective.Repo.update!()
+
+      data = AccountJSON.profile_data(user)
+
+      assert data.street_address == "100 Congress Ave"
+      assert data.state == "TX"
+      assert data.city_name == "Austin"
+      assert data.political_location.street_address == "100 Congress Ave"
+      assert data.political_location.state == "TX"
+    end
+
     test "serializes basic user correctly with all 6 required sections", %{user: user} do
       data = AccountJSON.profile_data(user)
 

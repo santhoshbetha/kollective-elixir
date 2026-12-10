@@ -167,6 +167,7 @@ defmodule Kollective.Events.Event do
     |> validate_inclusion(:join_mode, @join_modes)
     |> validate_length(:title, min: 1, max: 255)
     |> validate_length(:description, max: 5000)
+    |> validate_hybrid_category()
     |> validate_conditional_logistics()
 
     # 3. DOMAIN SECURITY LOGIC CHECKS
@@ -209,6 +210,55 @@ defmodule Kollective.Events.Event do
   end
 
   # ─── INTERNAL PRIVATE STRUCTURAL VALIDATION HELPERS ───
+  # Hybrid "Other" categories must always carry their custom label so feeds and
+  # details can render a human-readable badge.
+  defp validate_hybrid_category(changeset) do
+    metadata = Ecto.Changeset.get_field(changeset, :metadata) || %{}
+    category = Ecto.Changeset.get_field(changeset, :category)
+    issue_category = metadata["issue_category"] || metadata[:issue_category]
+
+    changeset
+    |> validate_custom_label(
+      :category,
+      category,
+      metadata["custom_category"] || metadata[:custom_category],
+      "event"
+    )
+    |> validate_custom_label(
+      :metadata,
+      issue_category,
+      metadata["custom_issue_category"] || metadata[:custom_issue_category],
+      "issue"
+    )
+  end
+
+  defp validate_custom_label(changeset, field, value, custom, kind) do
+    if to_string(value) == "other" do
+      label = if is_binary(custom), do: String.trim(custom), else: ""
+
+      cond do
+        label == "" ->
+          Ecto.Changeset.add_error(
+            changeset,
+            field,
+            "Custom #{kind} category is required when Other is selected."
+          )
+
+        String.length(label) > 40 ->
+          Ecto.Changeset.add_error(
+            changeset,
+            field,
+            "Custom #{kind} category must be 40 characters or fewer."
+          )
+
+        true ->
+          changeset
+      end
+    else
+      changeset
+    end
+  end
+
   @doc """
   Normalizes frontend payload attributes to match backend schema expectations.
   Handles parameter naming variations (format vs participation_format, capacity vs max_participants,

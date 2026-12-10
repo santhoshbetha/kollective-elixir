@@ -224,8 +224,8 @@ defmodule KollectiveWeb.EventControllerTest do
       assert state == ["State Dallas"]
       assert national == ["National Miami"]
 
-      # All includes every tier, including events outside the user's country.
-      assert all == ["Local Austin", "National Miami", "State Dallas", "World London"]
+      # All is domestic-only: World London (GB) is intentionally excluded.
+      assert all == ["Local Austin", "National Miami", "State Dallas"]
 
       # Local + State + National exactly cover the user's country, with no
       # duplicates and no event falling through a gap.
@@ -356,6 +356,122 @@ defmodule KollectiveWeb.EventControllerTest do
       response = conn |> post(~p"/api/v1/events", params) |> json_response(201)
       assert response["status"] == "success"
       assert response["data"]["title"] == "Legitimate Protests Rally"
+    end
+
+    test "citizens cannot target national scope", %{conn: conn} do
+      params = %{
+        "event" => %{
+          "title" => "Citizen National Attempt",
+          "description" => "Should be rejected.",
+          "category" => "standard",
+          "participation_format" => "in_person",
+          "join_mode" => "free",
+          "location_name" => "Community Center",
+          "street" => "123 Civic Plaza",
+          "target_scope" => "country",
+          "start_time" =>
+            DateTime.utc_now() |> DateTime.add(3600, :second) |> DateTime.to_iso8601()
+        }
+      }
+
+      response = conn |> post(~p"/api/v1/events", params) |> json_response(422)
+      assert response["errors"]["target_scope"]
+    end
+
+    test "citizens cannot target another state", %{conn: conn} do
+      citizen =
+        insert(:user, state: "TX", country: "US", type: :citizen)
+
+      conn =
+        conn
+        |> assign(:current_user, citizen)
+        |> assign(:current_scope, %{user: citizen})
+
+      params = %{
+        "event" => %{
+          "title" => "Citizen Cross State Attempt",
+          "description" => "Should be rejected.",
+          "category" => "standard",
+          "participation_format" => "in_person",
+          "join_mode" => "free",
+          "location_name" => "Community Center",
+          "street" => "123 Civic Plaza",
+          "target_scope" => "state",
+          "metadata" => %{"target_state" => "CA"},
+          "start_time" =>
+            DateTime.utc_now() |> DateTime.add(3600, :second) |> DateTime.to_iso8601()
+        }
+      }
+
+      response = conn |> post(~p"/api/v1/events", params) |> json_response(422)
+      assert response["errors"]["target_scope"]
+    end
+
+    test "elevated civic roles can target national scope", %{conn: conn} do
+      scholar =
+        insert(:user, state: "TX", country: "US", type: :scholar)
+
+      conn =
+        conn
+        |> assign(:current_user, scholar)
+        |> assign(:current_scope, %{user: scholar})
+
+      params = %{
+        "event" => %{
+          "title" => "Scholar National Briefing",
+          "description" => "A nationwide civic briefing.",
+          "category" => "standard",
+          "participation_format" => "online_virtual",
+          "join_mode" => "free",
+          "location_name" => "Virtual Hall",
+          "location_url" => "https://example.com/live",
+          "target_scope" => "country",
+          "start_time" =>
+            DateTime.utc_now() |> DateTime.add(3600, :second) |> DateTime.to_iso8601()
+        }
+      }
+
+      response = conn |> post(~p"/api/v1/events", params) |> json_response(201)
+      assert response["data"]["target_scope"] == "national"
+    end
+
+    test "Other category without a custom label is rejected", %{conn: conn} do
+      params = %{
+        "event" => %{
+          "title" => "Custom Category Missing",
+          "description" => "Needs a label.",
+          "category" => "other",
+          "participation_format" => "in_person",
+          "join_mode" => "free",
+          "location_name" => "Community Center",
+          "street" => "123 Civic Plaza",
+          "start_time" =>
+            DateTime.utc_now() |> DateTime.add(3600, :second) |> DateTime.to_iso8601()
+        }
+      }
+
+      response = conn |> post(~p"/api/v1/events", params) |> json_response(422)
+      assert response["errors"]["category"]
+    end
+
+    test "Other category persists its custom label", %{conn: conn} do
+      params = %{
+        "event" => %{
+          "title" => "Swap Meet",
+          "description" => "A neighborhood swap meet.",
+          "category" => "other",
+          "metadata" => %{"custom_category" => "Swap Meet"},
+          "participation_format" => "in_person",
+          "join_mode" => "free",
+          "location_name" => "Community Center",
+          "street" => "123 Civic Plaza",
+          "start_time" =>
+            DateTime.utc_now() |> DateTime.add(3600, :second) |> DateTime.to_iso8601()
+        }
+      }
+
+      response = conn |> post(~p"/api/v1/events", params) |> json_response(201)
+      assert response["data"]["custom_category"] == "Swap Meet"
     end
 
     test "successfully creates event from frontend flat payload with format, date, time, capacity, and image",
