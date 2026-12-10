@@ -93,6 +93,73 @@ defmodule KollectiveWeb.ConversationController do
   end
 
   @doc """
+  GET /api/v1/conversations/groups/discover
+  Lists discoverable group rooms. Private rooms are never returned.
+  Supports ?tab=all|local|public, ?topic=, ?q= and pagination.
+  """
+  def discover(conn, params) do
+    current_user = conn.assigns[:current_user] || conn.assigns[:user]
+
+    limit = params |> Map.get("limit") |> parse_positive_int(24) |> min(60) |> max(1)
+    offset = params |> Map.get("offset") |> parse_positive_int(0) |> max(0)
+
+    {groups, total} =
+      Chats.discover_groups(current_user,
+        tab: Map.get(params, "tab", "all"),
+        topic: Map.get(params, "topic"),
+        q: Map.get(params, "q"),
+        limit: limit,
+        offset: offset
+      )
+
+    conn
+    |> put_status(:ok)
+    |> json(%{
+      data: ConversationJSON.group_index(groups, current_user),
+      meta: %{total: total, limit: limit, offset: offset}
+    })
+  end
+
+  @doc """
+  POST /api/v1/conversations/:conversation_id/join
+  Idempotently joins a public or eligible local room. Private rooms are invite-only.
+  """
+  def join(conn, %{"conversation_id" => conversation_id}) do
+    current_user = conn.assigns[:current_user] || conn.assigns[:user]
+
+    case Chats.join_group(conversation_id, current_user) do
+      {:ok, conversation} ->
+        conn
+        |> put_status(:ok)
+        |> json(%{
+          status: "success",
+          data: ConversationJSON.data(conversation, current_user.id)
+        })
+
+      {:error, :not_found} ->
+        conn |> put_status(:not_found) |> json(%{error: "Conversation not found."})
+
+      {:error, :not_group} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "This conversation is not a group room."})
+
+      {:error, :invite_only} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{code: "GROUP_INVITE_ONLY", message: "This group is invite-only"})
+
+      {:error, :restricted} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          code: "GROUP_LOCAL_ONLY",
+          message: "This room is restricted to local residents"
+        })
+    end
+  end
+
+  @doc """
   PATCH /api/v1/conversations/:conversation_id/accept
   Accepts a pending direct message request.
   """
@@ -147,4 +214,17 @@ defmodule KollectiveWeb.ConversationController do
         conn |> put_status(:forbidden) |> json(%{error: "You are not a participant."})
     end
   end
+
+  defp parse_positive_int(nil, default), do: default
+
+  defp parse_positive_int(value, _default) when is_integer(value) and value >= 0, do: value
+
+  defp parse_positive_int(value, default) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, _} when int >= 0 -> int
+      _ -> default
+    end
+  end
+
+  defp parse_positive_int(_, default), do: default
 end

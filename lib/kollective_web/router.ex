@@ -904,6 +904,8 @@ defmodule KollectiveWeb.Router do
     # 📥 Inbox List: Fetch the user's active DM list / sidebar conversations
     get("/conversations", ConversationController, :index)
     post("/conversations", ConversationController, :create)
+    get("/conversations/groups/discover", ConversationController, :discover)
+    post("/conversations/:conversation_id/join", ConversationController, :join)
     patch("/conversations/:conversation_id/accept", ConversationController, :accept)
     delete("/conversations/:conversation_id", ConversationController, :delete)
 

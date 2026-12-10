@@ -72,6 +72,209 @@ defmodule Kollective.Chats.Chats do
     )
   end
 
+  # ===========================================================================
+  # Group discovery & 3-tier visibility
+  #   "local_room" -> only matching city / state / constituency residents
+  #   "public"     -> discoverable and joinable by every member
+  #   "private"    -> hidden; reachable only through an invite
+  # ===========================================================================
+
+  @doc """
+  Returns `{groups, total}` of discoverable group rooms for the viewer.
+  Private rooms are never returned.
+  """
+  def discover_groups(%Kollective.Accounts.User{} = user, opts \\ []) do
+    tab = normalize_tab(Keyword.get(opts, :tab))
+    topic = Keyword.get(opts, :topic)
+    search = Keyword.get(opts, :q)
+    limit = Keyword.get(opts, :limit, 24)
+    offset = Keyword.get(opts, :offset, 0)
+
+    eligibility = local_scope_dynamic(user)
+
+    base =
+      from(c in Conversation,
+        where: c.is_group == true and c.visibility != "private"
+      )
+
+    base =
+      case tab do
+        "local" ->
+          condition = dynamic([c], c.visibility == "local_room" and ^eligibility)
+          where(base, ^condition)
+
+        "public" ->
+          where(base, [c], c.visibility == "public")
+
+        _ ->
+          condition =
+            dynamic(
+              [c],
+              c.visibility == "public" or (c.visibility == "local_room" and ^eligibility)
+            )
+
+          where(base, ^condition)
+      end
+
+    base =
+      if is_binary(topic) and String.trim(topic) != "" do
+        where(base, [c], fragment("lower(?)", c.topic) == ^normalize_text(topic))
+      else
+        base
+      end
+
+    base =
+      if is_binary(search) and String.trim(search) != "" do
+        pattern = "%" <> String.trim(search) <> "%"
+
+        where(
+          base,
+          [c],
+          ilike(c.title, ^pattern) or
+            ilike(c.topic, ^pattern) or
+            ilike(c.city, ^pattern) or
+            ilike(c.description, ^pattern)
+        )
+      else
+        base
+      end
+
+    total = Repo.aggregate(base, :count, :id)
+
+    groups =
+      base
+      |> order_by([c], desc: c.updated_at)
+      |> limit(^limit)
+      |> offset(^offset)
+      |> preload([
+        :creator,
+        participants: :user,
+        messages: ^from(m in Message, order_by: [desc: m.id], limit: 1)
+      ])
+      |> Repo.all()
+
+    {groups, total}
+  end
+
+  @doc """
+  True when the viewer resides in the same state/city or shares one of the
+  room's constituency codes.
+  """
+  def local_room_eligible?(%Conversation{} = conversation, %Kollective.Accounts.User{} = user) do
+    conversation_state = normalize_text(conversation.state)
+    conversation_city = normalize_text(conversation.city)
+    user_state = normalize_text(user.state)
+    user_city = normalize_text(user.city_name)
+    codes = conversation.district_codes || []
+    user_codes = user_district_codes(user)
+
+    (conversation_state != "" and conversation_state == user_state) or
+      (conversation_city != "" and conversation_city == user_city) or
+      Enum.any?(codes, fn code -> to_string(code) in user_codes end)
+  end
+
+  def local_room_eligible?(_conversation, _user), do: false
+
+  @doc """
+  Idempotently adds the viewer to a group room. Private rooms cannot be joined
+  directly, and local rooms validate jurisdiction eligibility first.
+  """
+  def join_group(conversation_id, %Kollective.Accounts.User{} = user) do
+    case Repo.get(Conversation, conversation_id) do
+      nil ->
+        {:error, :not_found}
+
+      %Conversation{is_group: false} ->
+        {:error, :not_group}
+
+      %Conversation{visibility: "private"} ->
+        {:error, :invite_only}
+
+      %Conversation{} = conversation ->
+        cond do
+          conversation.visibility == "local_room" and
+              not local_room_eligible?(conversation, user) ->
+            {:error, :restricted}
+
+          is_participant?(conversation.id, user.id) ->
+            {:ok, load_group(conversation.id)}
+
+          true ->
+            Repo.insert!(
+              %Participant{conversation_id: conversation.id, user_id: user.id},
+              on_conflict: :nothing,
+              conflict_target: [:user_id, :conversation_id]
+            )
+
+            {:ok, load_group(conversation.id)}
+        end
+    end
+  end
+
+  @doc "Constituency IDs (L1/L2/L3) belonging to the user, as strings."
+  def user_district_codes(%Kollective.Accounts.User{} = user) do
+    [user.district_l1_id, user.district_l2_id, user.district_l3_id]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&to_string/1)
+  end
+
+  defp load_group(id) do
+    Conversation
+    |> where([c], c.id == ^id)
+    |> preload([
+      :creator,
+      participants: :user,
+      messages: ^from(m in Message, order_by: [desc: m.id], limit: 1)
+    ])
+    |> Repo.one()
+  end
+
+  defp local_scope_dynamic(%Kollective.Accounts.User{} = user) do
+    state = normalize_text(user.state)
+    city = normalize_text(user.city_name)
+    codes = user_district_codes(user)
+
+    state_condition =
+      if state == "" do
+        dynamic([c], false)
+      else
+        dynamic(
+          [c],
+          not is_nil(c.state) and fragment("lower(?)", c.state) == ^state
+        )
+      end
+
+    city_condition =
+      if city == "" do
+        dynamic([c], false)
+      else
+        dynamic(
+          [c],
+          not is_nil(c.city) and fragment("lower(?)", c.city) == ^city
+        )
+      end
+
+    district_condition =
+      if codes == [] do
+        dynamic([c], false)
+      else
+        dynamic([c], fragment("? && ?", c.district_codes, ^codes))
+      end
+
+    dynamic([c], ^state_condition or ^city_condition or ^district_condition)
+  end
+
+  defp normalize_tab(tab) when tab in ["local", "public", "all"], do: tab
+  defp normalize_tab(_), do: "all"
+
+  defp normalize_text(nil), do: ""
+
+  defp normalize_text(value) when is_binary(value) do
+    value |> String.trim() |> String.downcase()
+  end
+
+  defp normalize_text(value), do: value |> to_string() |> normalize_text()
+
   # 1-on-1 Direct Message conversation, you need a strategy that prevents creating duplicate conversations
   # between the same two people. You want to "find" the existing ID if it exists, or "create" a new one
   # if it’s their first time talking.
@@ -193,6 +396,7 @@ defmodule Kollective.Chats.Chats do
       where: p.user_id == ^user_id,
       # Left-join a subquery that calculates unread counts per thread dynamically
       preload: [participants: :user],
+      preload: [:creator],
       preload: [messages: ^from(m in Message, order_by: [desc: m.id], limit: 1)],
       order_by: [desc: c.updated_at]
     )
