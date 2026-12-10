@@ -608,7 +608,8 @@ sample_events = [
       "latitude" => 30.2672,
       "longitude" => -97.7431,
       "start_time" => DateTime.utc_now() |> DateTime.add(86400 * 2, :second),
-      "target_scope" => "local"
+      "target_scope" => "local",
+      "metadata" => %{"issue_category" => "housing"}
     }
   },
   %{
@@ -627,7 +628,8 @@ sample_events = [
       "latitude" => 30.2650,
       "longitude" => -97.7390,
       "start_time" => DateTime.utc_now() |> DateTime.add(86400 * 3, :second),
-      "target_scope" => "local"
+      "target_scope" => "local",
+      "metadata" => %{"issue_category" => "civic_transparency"}
     }
   },
   %{
@@ -646,7 +648,8 @@ sample_events = [
       "latitude" => 30.2747,
       "longitude" => -97.7404,
       "start_time" => DateTime.utc_now() |> DateTime.add(86400 * 5, :second),
-      "target_scope" => "local"
+      "target_scope" => "local",
+      "metadata" => %{"issue_category" => "healthcare"}
     }
   },
   %{
@@ -665,7 +668,8 @@ sample_events = [
       "latitude" => 29.4260,
       "longitude" => -98.4861,
       "start_time" => DateTime.utc_now() |> DateTime.add(86400 * 6, :second),
-      "target_scope" => "state"
+      "target_scope" => "state",
+      "metadata" => %{"issue_category" => "environment_water"}
     }
   },
   %{
@@ -682,7 +686,8 @@ sample_events = [
       "origin_state" => "TX",
       "origin_country" => "US",
       "start_time" => DateTime.utc_now() |> DateTime.add(86400 * 7, :second),
-      "target_scope" => "world"
+      "target_scope" => "world",
+      "metadata" => %{"issue_category" => "infrastructure_transit"}
     }
   },
   %{
@@ -701,6 +706,7 @@ sample_events = [
       "latitude" => 37.7749,
       "longitude" => -122.4194,
       "start_time" => DateTime.utc_now() |> DateTime.add(86400 * 10, :second),
+      "metadata" => %{"issue_category" => "environment_water"},
       "target_scope" => "world"
     }
   }
