@@ -344,7 +344,42 @@ defmodule KollectiveWeb.BusinessController do
     user = conn.assigns.current_user
     filename = Map.get(params, "filename", "business.jpg")
     content_type = Map.get(params, "content_type", "image/jpeg")
+    file_size = Map.get(params, "file_size") || Map.get(params, "size")
+    max_bytes = 5 * 1024 * 1024
+    allowed_types = ~w(image/jpeg image/png image/webp)
 
+    parsed_size =
+      case file_size do
+        value when is_integer(value) ->
+          value
+
+        value when is_binary(value) ->
+          case Integer.parse(value) do
+            {size, _} -> size
+            :error -> nil
+          end
+
+        _ ->
+          nil
+      end
+
+    cond do
+      content_type not in allowed_types ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Only JPEG, PNG, and WebP images are supported."})
+
+      is_integer(parsed_size) and parsed_size > max_bytes ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Image exceeds 5 MB limit. Please choose a smaller file."})
+
+      true ->
+        do_presign_media(conn, user, filename, content_type)
+    end
+  end
+
+  defp do_presign_media(conn, user, filename, content_type) do
     cleaned_ext = Path.extname(filename) |> String.downcase()
     cleaned_ext = if cleaned_ext == "", do: ".jpg", else: cleaned_ext
 

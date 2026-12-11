@@ -726,6 +726,31 @@ defmodule KollectiveWeb.BusinessControllerTest do
       assert String.ends_with?(response["final_asset_url"], ".jpg")
     end
 
+    test "presign rejects unsupported content types", %{conn: conn} do
+      response =
+        conn
+        |> get(~p"/api/v1/businesses/media/presign", %{
+          "filename" => "storefront.gif",
+          "content_type" => "image/gif"
+        })
+        |> json_response(422)
+
+      assert response["error"] =~ "JPEG, PNG, and WebP"
+    end
+
+    test "presign rejects images larger than 5 MB", %{conn: conn} do
+      response =
+        conn
+        |> get(~p"/api/v1/businesses/media/presign", %{
+          "filename" => "storefront.jpg",
+          "content_type" => "image/jpeg",
+          "file_size" => to_string(5 * 1024 * 1024 + 1)
+        })
+        |> json_response(422)
+
+      assert response["error"] =~ "5 MB"
+    end
+
     test "POST /api/v1/businesses/:id/images adds a gallery image to business", %{
       conn: conn,
       business: business
