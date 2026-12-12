@@ -64,6 +64,46 @@ defmodule KollectiveWeb.OrganizationControllerTest do
     %{conn: conn, owner: owner, admin: admin_user, contributor: contributor, org: org}
   end
 
+  describe "DELETE /api/v1/org-admin/organizations/:org_id" do
+    test "permits only the owner and permanently retires the handle", %{
+      conn: conn,
+      owner: owner,
+      org: org
+    } do
+      token = Kollective.Accounts.Accounts.generate_user_session_token(owner, org.id)
+
+      response =
+        conn
+        |> put_req_header("authorization", "Bearer #{token}")
+        |> put_req_header("x-active-account-id", to_string(org.id))
+        |> put_req_header("x-organization-id", to_string(org.id))
+        |> delete("/api/v1/org-admin/organizations/#{org.id}")
+        |> json_response(200)
+
+      assert response["status"] == "success"
+      assert response["data"]["username"] == org.username
+
+      deleted = Repo.get!(Kollective.Accounts.User, org.id)
+      assert deleted.is_active == false
+      assert deleted.username == org.username
+      assert Kollective.Accounts.Organizations.permanently_reserved_handle?(org.username)
+    end
+
+    test "rejects non-owner admins", %{conn: conn, admin: admin, org: org} do
+      token = Kollective.Accounts.Accounts.generate_user_session_token(admin, org.id)
+
+      response =
+        conn
+        |> put_req_header("authorization", "Bearer #{token}")
+        |> put_req_header("x-active-account-id", to_string(org.id))
+        |> put_req_header("x-organization-id", to_string(org.id))
+        |> delete("/api/v1/org-admin/organizations/#{org.id}")
+        |> json_response(403)
+
+      assert response["error"] =~ "Only the organization owner"
+    end
+  end
+
   describe "GET /api/v1/organizations/:id_or_handle" do
     test "resolves an organization by handle or ULID with its org badge and members", %{
       conn: conn,

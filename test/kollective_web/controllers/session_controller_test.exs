@@ -12,6 +12,28 @@ defmodule KollectiveWeb.SessionControllerTest do
   end
 
   describe "POST /api/users/login - JSON API" do
+    test "rejects direct login for organization accounts", %{conn: conn} do
+      org =
+        Repo.insert!(%Kollective.Accounts.User{
+          display_name: "Direct Login Org",
+          username: "direct_login_org",
+          email: "direct-login-org@example.com",
+          type: :organization,
+          hashed_password: Pbkdf2.hash_pwd_salt("Password123!"),
+          is_active: true
+        })
+
+      response =
+        conn
+        |> post(~p"/api/users/login", %{
+          "user" => %{"email" => org.email, "password" => "Password123!"}
+        })
+        |> json_response(403)
+
+      assert response["error"] =~
+               "Organization accounts cannot be logged into directly"
+    end
+
     test "logs the user in with magic link token and returns full profile data", %{
       conn: conn,
       user: user

@@ -320,6 +320,7 @@ defmodule KollectiveWeb.Router do
 
     # Handled by OrganizationController
     post("/transfer-ownership", OrganizationController, :transfer_ownership)
+    delete("/organizations/:org_id", OrganizationController, :delete_organization)
     post("/organizations/:org_id/invite", OrganizationController, :invite_contributor)
 
     post(

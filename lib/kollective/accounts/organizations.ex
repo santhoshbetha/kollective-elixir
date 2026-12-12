@@ -13,6 +13,9 @@ defmodule Kollective.Accounts.Organizations do
 
   # Define expiration constant
   @invite_expiry_days 7
+  @max_owned_organizations 3
+  @reserved_handles ~w(admin support kollective staff official news help security)
+  @reserved_prefixes ~w(kollective_ admin_ support_ official_ security_ staff_ help_)
 
   @doc """
   Allows a real-world user to request access to an organization actor profile.
@@ -112,6 +115,7 @@ defmodule Kollective.Accounts.Organizations do
 
       from(u in User,
         where: u.type == :organization,
+        where: u.is_active == true,
         where:
           fragment(
             "LOWER(?) LIKE ? or LOWER(?) LIKE ?",
@@ -167,56 +171,72 @@ defmodule Kollective.Accounts.Organizations do
 
     password = :crypto.strong_rand_bytes(24) |> Base.url_encode64(padding: false)
 
-    if display_name == "" or username == "" do
-      {:error, :invalid_organization_name}
-    else
-      Multi.new()
-      |> Multi.insert(:organization, fn _ ->
-        %User{}
-        |> User.registration_changeset(
-          %{
-            "username" => username,
-            "display_name" => display_name,
-            "email" => email,
-            "password" => password,
-            "type" => :organization,
-            "country" => country,
-            "representative_name" => owner.display_name || owner.username
-          },
-          hash_password: true
-        )
-        |> Ecto.Changeset.put_change(:type, :organization)
-      end)
-      |> Multi.update(:profiled_organization, fn %{organization: org} ->
-        Ecto.Changeset.change(org,
-          bio: String.trim(to_string(mission)),
-          city_name: city_name,
-          state: state,
-          country: country,
-          badge_type: badge_for_org_type(org_type),
-          official_website: website,
-          metadata:
-            Map.merge(org.metadata || %{}, %{
-              "org_type" => org_type,
-              "mission" => mission,
-              "created_by" => to_string(owner.id)
-            })
-        )
-      end)
-      |> Multi.insert(:membership, fn %{organization: org} ->
-        %OrganizationMembership{}
-        |> OrganizationMembership.changeset(%{
-          user_id: owner.id,
-          organization_id: org.id,
-          role: :owner,
-          status: :active
-        })
-      end)
-      |> Repo.transaction()
-      |> case do
-        {:ok, %{profiled_organization: org, membership: membership}} -> {:ok, org, membership}
-        {:error, _step, reason, _changes} -> {:error, reason}
-      end
+    cond do
+      display_name == "" or username == "" ->
+        {:error, :invalid_organization_name}
+
+      owned_active_organizations_count(owner.id) >= @max_owned_organizations ->
+        {:error, :org_limit_reached}
+
+      reserved_handle?(username) ->
+        {:error, :reserved_handle}
+
+      permanently_reserved_handle?(username) ->
+        {:error, :handle_permanently_reserved}
+
+      match?(%User{}, get_user_by_username_ci(username)) ->
+        {:error, :handle_taken}
+
+      true ->
+        Multi.new()
+        |> Multi.insert(:organization, fn _ ->
+          %User{}
+          |> User.registration_changeset(
+            %{
+              "username" => username,
+              "display_name" => display_name,
+              "email" => email,
+              "password" => password,
+              "type" => :organization,
+              "is_verified" => false,
+              "country" => country,
+              "representative_name" => owner.display_name || owner.username
+            },
+            hash_password: true
+          )
+          |> Ecto.Changeset.put_change(:type, :organization)
+          |> Ecto.Changeset.put_change(:is_verified, false)
+        end)
+        |> Multi.update(:profiled_organization, fn %{organization: org} ->
+          Ecto.Changeset.change(org,
+            bio: String.trim(to_string(mission)),
+            city_name: city_name,
+            state: state,
+            country: country,
+            badge_type: badge_for_org_type(org_type),
+            official_website: website,
+            metadata:
+              Map.merge(org.metadata || %{}, %{
+                "org_type" => org_type,
+                "mission" => mission,
+                "created_by" => to_string(owner.id)
+              })
+          )
+        end)
+        |> Multi.insert(:membership, fn %{organization: org} ->
+          %OrganizationMembership{}
+          |> OrganizationMembership.changeset(%{
+            user_id: owner.id,
+            organization_id: org.id,
+            role: :owner,
+            status: :active
+          })
+        end)
+        |> Repo.transaction()
+        |> case do
+          {:ok, %{profiled_organization: org, membership: membership}} -> {:ok, org, membership}
+          {:error, _step, reason, _changes} -> {:error, reason}
+        end
     end
   end
 
@@ -225,6 +245,89 @@ defmodule Kollective.Accounts.Organizations do
       "news_organization" -> "journalist"
       "scholarly_institute" -> "scholar"
       _ -> "organization"
+    end
+  end
+
+  @doc """
+  Lists active organizations owned by a personal account.
+  """
+  def list_owned_active_organizations(user_id) do
+    from(o in User,
+      join: m in OrganizationMembership,
+      on: m.organization_id == o.id,
+      where:
+        m.user_id == ^user_id and m.role == :owner and
+          m.status in [:approved, :active] and o.type == :organization and
+          o.is_active == true,
+      order_by: [asc: o.display_name]
+    )
+    |> Repo.all()
+  end
+
+  def owned_active_organizations_count(user_id) do
+    length(list_owned_active_organizations(user_id))
+  end
+
+  def reserved_handle?(username) when is_binary(username) do
+    normalized = username |> String.trim() |> String.trim_leading("@") |> String.downcase()
+
+    normalized in @reserved_handles or
+      Enum.any?(@reserved_prefixes, &String.starts_with?(normalized, &1))
+  end
+
+  def reserved_handle?(_), do: false
+
+  def permanently_reserved_handle?(username) when is_binary(username) do
+    normalized = username |> String.trim() |> String.trim_leading("@") |> String.downcase()
+
+    Repo.exists?(
+      from(u in User,
+        where:
+          fragment("lower(?) = ?", u.username, ^normalized) and u.type == :organization and
+            u.is_active == false
+      )
+    )
+  end
+
+  def permanently_reserved_handle?(_), do: false
+
+  def get_user_by_username_ci(username) when is_binary(username) do
+    normalized = username |> String.trim() |> String.trim_leading("@") |> String.downcase()
+
+    Repo.one(from(u in User, where: fragment("lower(?) = ?", u.username, ^normalized), limit: 1))
+  end
+
+  @doc """
+  Soft-deletes an organization while permanently retaining its handle.
+  Ownership must be checked by the caller/controller.
+  """
+  def soft_delete_organization(%User{type: :organization} = org) do
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    Multi.new()
+    |> Multi.update(
+      :organization,
+      Ecto.Changeset.change(org,
+        is_active: false,
+        metadata:
+          Map.merge(org.metadata || %{}, %{
+            "deleted_at" => DateTime.to_iso8601(now),
+            "handle_locked" => true
+          })
+      )
+    )
+    |> Multi.update_all(
+      :memberships,
+      from(m in OrganizationMembership,
+        where: m.organization_id == ^org.id and m.status in [:pending, :approved, :active],
+        update: [set: [status: :removed, updated_at: ^now]]
+      ),
+      []
+    )
+    |> Repo.transaction()
+    |> case do
+      {:ok, %{organization: deleted}} -> {:ok, deleted}
+      {:error, _step, reason, _changes} -> {:error, reason}
     end
   end
 

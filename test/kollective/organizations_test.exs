@@ -35,6 +35,65 @@ defmodule Kollective.OrganizationsTest do
     }
   end
 
+  test "create_organization/2 limits each personal account to three active organizations", %{
+    user: user
+  } do
+    for index <- 1..3 do
+      assert {:ok, _org, _membership} =
+               Organizations.create_organization(user, %{
+                 "display_name" => "Owned Org #{index}",
+                 "username" => "owned_org_#{index}"
+               })
+    end
+
+    assert Organizations.create_organization(user, %{
+             "display_name" => "Fourth Org",
+             "username" => "owned_org_four"
+           }) == {:error, :org_limit_reached}
+  end
+
+  test "create_organization/2 blocks reserved and permanently retired handles", %{user: user} do
+    assert Organizations.create_organization(user, %{
+             "display_name" => "Fake Admin",
+             "username" => "admin"
+           }) == {:error, :reserved_handle}
+
+    assert {:ok, retired_org, _membership} =
+             Organizations.create_organization(user, %{
+               "display_name" => "Retired Newsroom",
+               "username" => "retired_newsroom"
+             })
+
+    assert {:ok, _deleted} = Organizations.soft_delete_organization(retired_org)
+
+    assert Organizations.create_organization(user, %{
+             "display_name" => "Impersonator",
+             "username" => "retired_newsroom"
+           }) in [{:error, :handle_permanently_reserved}, {:error, :handle_taken}]
+  end
+
+  test "soft_delete_organization/1 locks the handle and removes memberships", %{org_alpha: org} do
+    member = user_fixture()
+
+    Repo.insert!(%OrganizationMembership{
+      user_id: member.id,
+      organization_id: org.id,
+      role: :contributor,
+      status: :active
+    })
+
+    assert {:ok, deleted} = Organizations.soft_delete_organization(org)
+    assert deleted.is_active == false
+    assert deleted.username == org.username
+
+    assert Organizations.permanently_reserved_handle?(org.username)
+
+    assert Repo.get_by(OrganizationMembership,
+             organization_id: org.id,
+             user_id: member.id
+           ).status == :removed
+  end
+
   describe "list_pending_invitations/1 status filters" do
     test "returns only memberships that are explicitly marked as pending", %{
       user: user,

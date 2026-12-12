@@ -131,32 +131,41 @@ defmodule KollectiveWeb.SessionController do
         resolve_test_alias_user(identifier, password)
 
     if user do
-      token = Accounts.generate_user_session_token(user)
-      profiles = Accounts.list_user_profiles(user)
-      base_user = AccountJSON.profile_data(user)
+      if user.type == :organization do
+        conn
+        |> put_status(:forbidden)
+        |> json(%{
+          error:
+            "Organization accounts cannot be logged into directly. Please sign in with your personal account and switch to your organization."
+        })
+      else
+        token = Accounts.generate_user_session_token(user)
+        profiles = Accounts.list_user_profiles(user)
+        base_user = AccountJSON.profile_data(user)
 
-      user_data =
-        if identifier == "editor@newspaper.com" do
-          Map.merge(base_user, %{
-            id: "user-1",
-            name: "Editor",
-            username: "editor",
-            handle: "@editor",
-            email: "editor@newspaper.com"
-          })
-        else
-          base_user
-        end
+        user_data =
+          if identifier == "editor@newspaper.com" do
+            Map.merge(base_user, %{
+              id: "user-1",
+              name: "Editor",
+              username: "editor",
+              handle: "@editor",
+              email: "editor@newspaper.com"
+            })
+          else
+            base_user
+          end
 
-      conn
-      |> put_status(:ok)
-      |> json(%{
-        token: token,
-        user: user_data,
-        message: "Welcome back!",
-        profiles: profiles,
-        data: %{token: token, user: user_data, profiles: profiles}
-      })
+        conn
+        |> put_status(:ok)
+        |> json(%{
+          token: token,
+          user: user_data,
+          message: "Welcome back!",
+          profiles: profiles,
+          data: %{token: token, user: user_data, profiles: profiles}
+        })
+      end
     else
       conn
       |> put_status(:unauthorized)

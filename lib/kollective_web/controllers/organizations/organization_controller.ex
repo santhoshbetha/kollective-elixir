@@ -103,6 +103,38 @@ defmodule KollectiveWeb.OrganizationController do
           |> put_status(:unprocessable_entity)
           |> json(%{error: "Organization name and handle are required."})
 
+        {:error, :org_limit_reached} ->
+          conn
+          |> put_status(:unprocessable_entity)
+          |> json(%{
+            error: "org_limit_reached",
+            message: "You can own up to 3 organizations per personal account."
+          })
+
+        {:error, :reserved_handle} ->
+          conn
+          |> put_status(:unprocessable_entity)
+          |> json(%{
+            error: "reserved_handle",
+            message: "This handle is reserved by the platform."
+          })
+
+        {:error, :handle_permanently_reserved} ->
+          conn
+          |> put_status(:unprocessable_entity)
+          |> json(%{
+            error: "handle_permanently_reserved",
+            message: "This handle is permanently reserved and unavailable."
+          })
+
+        {:error, :handle_taken} ->
+          conn
+          |> put_status(:unprocessable_entity)
+          |> json(%{
+            error: "handle_taken",
+            message: "This handle is already taken."
+          })
+
         {:error, %Ecto.Changeset{} = changeset} ->
           conn
           |> put_status(:unprocessable_entity)
@@ -299,6 +331,79 @@ defmodule KollectiveWeb.OrganizationController do
   # The new owner must be an existing member of the organization.
   # The current owner will be demoted to a Admin.
   # Target user will be promoted to Owner
+  @doc """
+  DELETE /api/v1/org-admin/organizations/:org_id
+  Owner-only soft delete that permanently retires the organization's handle.
+  """
+  def delete_organization(conn, params) do
+    org_id = conn.assigns[:current_org_id] || params["org_id"]
+
+    user =
+      conn.assigns[:current_user] ||
+        (conn.assigns[:current_scope] && conn.assigns.current_scope.user)
+
+    cond do
+      is_nil(user) ->
+        conn
+        |> put_status(:unauthorized)
+        |> json(%{error: "Authentication required."})
+
+      is_nil(org_id) ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{error: "Organization context is required."})
+
+      not Accounts.is_owner?(org_id, user.id) ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "Only the organization owner can delete this organization."})
+
+      true ->
+        case Repo.get(Kollective.Accounts.User, org_id) do
+          %Kollective.Accounts.User{type: :organization} = org ->
+            case Organizations.soft_delete_organization(org) do
+              {:ok, deleted} ->
+                Accounts.revoke_user_session_tokens(user)
+                token = Accounts.generate_user_session_token(user)
+                user_data = KollectiveWeb.AccountJSON.login_profile(user)
+
+                active_account = %{
+                  id: to_string(user.id),
+                  type: "personal",
+                  name: user_data.display_name || user.username,
+                  username: user.username,
+                  handle: "@#{user.username}",
+                  avatar: user_data.avatar,
+                  avatar_url: user_data.avatar_url,
+                  role: to_string(user.role || :citizen)
+                }
+
+                conn
+                |> put_status(:ok)
+                |> json(%{
+                  status: "success",
+                  message:
+                    "Organization deleted. Its @#{deleted.username} handle is permanently retired.",
+                  token: token,
+                  user: user_data,
+                  active_account: active_account,
+                  data: %{id: to_string(deleted.id), username: deleted.username}
+                })
+
+              {:error, _reason} ->
+                conn
+                |> put_status(:unprocessable_entity)
+                |> json(%{error: "Failed to delete organization."})
+            end
+
+          _ ->
+            conn
+            |> put_status(:not_found)
+            |> json(%{error: "Organization not found."})
+        end
+    end
+  end
+
   def transfer_ownership(conn, params) do
     org_id = conn.assigns[:current_org_id] || params["org_id"]
 

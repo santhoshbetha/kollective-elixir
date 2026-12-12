@@ -28,6 +28,29 @@ defmodule KollectiveWeb.AuthControllerTest do
       assert json_response(conn, 422)["code"] == "too_short"
     end
 
+    test "rejects reserved platform handles", %{conn: conn} do
+      response =
+        conn
+        |> get(~p"/api/v1/auth/check-username", %{"username" => "admin"})
+        |> json_response(200)
+
+      assert response["available"] == false
+      assert response["code"] == "reserved_handle"
+    end
+
+    test "reports permanently reserved deleted organization handles", %{conn: conn} do
+      insert(:user, username: "retired_org", type: :organization, is_active: false)
+
+      response =
+        conn
+        |> get(~p"/api/v1/auth/check-username", %{"username" => "retired_org"})
+        |> json_response(200)
+
+      assert response["available"] == false
+      assert response["code"] == "permanently_reserved"
+      assert response["message"] =~ "permanently reserved"
+    end
+
     test "returns 422 when username contains invalid characters", %{conn: conn} do
       conn = get(conn, ~p"/api/v1/auth/check-username", %{"username" => "invalid!user"})
       assert json_response(conn, 422)["code"] == "invalid_characters"

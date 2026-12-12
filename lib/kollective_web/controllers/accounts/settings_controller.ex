@@ -3,6 +3,7 @@ defmodule KollectiveWeb.SettingsController do
 
   alias Kollective.Accounts.Accounts
   alias Kollective.Accounts.User
+  alias Kollective.Accounts.Organizations
   alias Kollective.Repo
 
   plug :assign_email_and_password_changesets when action in [:edit, :update]
@@ -150,12 +151,23 @@ defmodule KollectiveWeb.SettingsController do
   def delete_account(conn, params) do
     user = conn.assigns[:current_user] || conn.assigns[:user]
     password = params["password"] || get_in(params, ["user", "password"])
+    owned_orgs = if user, do: Organizations.list_owned_active_organizations(user.id), else: []
 
     cond do
       is_nil(user) ->
         conn
         |> put_status(:unauthorized)
         |> json(%{error: "Authentication required."})
+
+      owned_orgs != [] ->
+        names = Enum.map_join(owned_orgs, ", ", &(&1.display_name || &1.username))
+
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{
+          error:
+            "You must transfer ownership or delete your organization(s) (#{names}) before deleting your personal account."
+        })
 
       is_nil(password) or password == "" ->
         conn
@@ -191,12 +203,23 @@ defmodule KollectiveWeb.SettingsController do
   def deactivate_account(conn, params) do
     user = conn.assigns[:current_user] || conn.assigns[:user]
     password = params["password"] || get_in(params, ["user", "password"])
+    owned_orgs = if user, do: Organizations.list_owned_active_organizations(user.id), else: []
 
     cond do
       is_nil(user) ->
         conn
         |> put_status(:unauthorized)
         |> json(%{error: "Authentication required."})
+
+      owned_orgs != [] ->
+        names = Enum.map_join(owned_orgs, ", ", &(&1.display_name || &1.username))
+
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{
+          error:
+            "You must transfer ownership or delete your organization(s) (#{names}) before deleting your personal account."
+        })
 
       is_nil(password) or password == "" ->
         conn

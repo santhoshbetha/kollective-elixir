@@ -18,6 +18,53 @@ defmodule KollectiveWeb.SettingsControllerTest do
     {:ok, conn: conn, user: user}
   end
 
+  test "blocks personal deletion/deactivation while the user still owns an active organization",
+       %{
+         conn: conn,
+         user: user
+       } do
+    org =
+      Kollective.Repo.insert!(%Kollective.Accounts.User{
+        display_name: "Owned Civic Group",
+        username: "owned_civic_group",
+        email: "owned-civic-group@example.com",
+        type: :organization,
+        is_active: true
+      })
+
+    Kollective.Repo.insert!(%Kollective.Accounts.OrganizationMembership{
+      user_id: user.id,
+      organization_id: org.id,
+      role: :owner,
+      status: :active
+    })
+
+    token = Accounts.generate_user_session_token(user)
+
+    for {path, method} <- [
+          {~p"/api/v1/settings/delete_account", :delete},
+          {~p"/api/v1/settings/deactivate_account", :post}
+        ] do
+      response =
+        case method do
+          :delete ->
+            conn
+            |> Plug.Conn.put_req_header("authorization", "Bearer #{token}")
+            |> delete(path, %{"password" => "Password123!"})
+            |> json_response(422)
+
+          :post ->
+            conn
+            |> Plug.Conn.put_req_header("authorization", "Bearer #{token}")
+            |> post(path, %{"password" => "Password123!"})
+            |> json_response(422)
+        end
+
+      assert response["error"] =~ "You must transfer ownership or delete your organization(s)"
+      assert response["error"] =~ "Owned Civic Group"
+    end
+  end
+
   describe "GET /api/v1/users/settings - JSON API" do
     test "returns user settings for authenticated user", %{conn: conn, user: user} do
       # ➕ Step 1: Generate a fresh valid session token for your user fixture
