@@ -253,9 +253,12 @@ defmodule KollectiveWeb.SessionController do
                 id: to_string(org.id),
                 type: "organization",
                 name: org_data.display_name || org.username,
+                display_name: org_data.display_name || org.username,
                 username: org.username,
                 handle: "@#{org.username}",
                 avatar: org_data.avatar,
+                avatar_url: org_data.avatar,
+                banner_url: org_data.banner,
                 role: to_string(role)
               }
 

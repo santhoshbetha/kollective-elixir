@@ -416,6 +416,10 @@ defmodule KollectiveWeb.SessionControllerTest do
       assert response["active_account"]["id"] == to_string(org.id)
       assert response["active_account"]["type"] == "organization"
       assert response["active_account"]["role"] == "admin"
+      assert response["active_account"]["username"] == org.username
+      assert response["active_account"]["display_name"] == (org.display_name || org.username)
+      assert Map.has_key?(response["active_account"], "avatar_url")
+      assert Map.has_key?(response["active_account"], "banner_url")
       assert response["organization"]["id"] == to_string(org.id)
 
       # Verify initial token is revoked and old token cannot authenticate

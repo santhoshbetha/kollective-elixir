@@ -234,6 +234,7 @@ defmodule KollectiveWeb.AccountJSON do
             organization: %{
               id: to_string(org.id),
               name: org.display_name || org.username,
+              display_name: org.display_name || org.username,
               username: org.username,
               handle: "@#{org.username}",
               avatar: avatar,
@@ -241,10 +242,13 @@ defmodule KollectiveWeb.AccountJSON do
               cover_image: resolve_cover(org),
               cover_image_url: resolve_cover(org),
               banner: resolve_cover(org),
+              banner_url: resolve_cover(org),
               header: resolve_cover(org),
               header_url: resolve_cover(org),
               badge_type: to_string(org.badge_type || "organization"),
-              bio: org.bio || ""
+              bio: org.bio || "",
+              official_website: org.official_website,
+              location: org.location
             }
           }
         end)

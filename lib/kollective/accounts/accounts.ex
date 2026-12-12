@@ -1429,9 +1429,11 @@ defmodule Kollective.Accounts.Accounts do
       id: to_string(user.id),
       type: to_string(user.type || :citizen),
       name: user.display_name || user.username,
+      display_name: user.display_name || user.username,
       username: user.username,
       handle: "@#{user.username}",
       avatar_url: user.avatar_url || "/default-avatar.jpg",
+      banner_url: user.cover_image_url || "/default-banner-bg.jpg",
       role: "owner",
       permissions: ["posts:write", "profile:manage"]
     }
@@ -1446,9 +1448,14 @@ defmodule Kollective.Accounts.Accounts do
           id: to_string(org.id),
           type: to_string(org.type || :organization),
           name: org.display_name || org.username,
+          display_name: org.display_name || org.username,
           username: org.username,
           handle: "@#{org.username}",
           avatar_url: org.avatar_url || "/default-avatar.jpg",
+          banner_url: org.cover_image_url || "/default-banner-bg.jpg",
+          bio: org.bio || "",
+          official_website: org.official_website,
+          location: org.location,
           role: to_string(membership.role),
           permissions: permissions_for_role(membership.role)
         }
