@@ -37,6 +37,7 @@ defmodule KollectiveWeb.OrganizationController do
         payload =
           KollectiveWeb.AccountJSON.show(%{user: org, for: current_user})
           |> Map.put(:role_badge, "organization")
+          |> Map.put(:role, organization_role(org, current_user))
           |> Map.put(:org_type, org_type)
           |> Map.put(:handle, "@#{org.username}")
           |> Map.put(:mission, org.bio)
@@ -51,6 +52,13 @@ defmodule KollectiveWeb.OrganizationController do
         conn
         |> put_status(:not_found)
         |> json(%{error: "not_found", message: "Organization not found."})
+    end
+  end
+
+  defp organization_role(org, current_user) do
+    case current_user && Accounts.get_active_membership(current_user.id, org.id) do
+      %{role: role} -> role |> to_string() |> String.downcase()
+      _ -> "contributor"
     end
   end
 
@@ -472,23 +480,42 @@ defmodule KollectiveWeb.OrganizationController do
             })
 
           org ->
-            case Accounts.update_user_profile(org, params) do
+            case Organizations.update_organization_profile(org, params) do
               {:ok, updated_org} ->
                 conn
                 |> put_status(:ok)
                 |> json(OrganizationJSON.update_profile_success(updated_org))
 
-              {:error, changeset} ->
-                errors = Ecto.Changeset.traverse_errors(changeset, fn {msg, _opts} -> msg end)
-
+              {:error, :reserved_handle} ->
                 conn
                 |> put_status(:unprocessable_entity)
                 |> json(%{
-                  status: "error",
-                  error: "validation_error",
-                  message: "Failed to update organization profile.",
-                  errors: errors
+                  error: "reserved_handle",
+                  message: "This handle is reserved by the platform."
                 })
+
+              {:error, :handle_permanently_reserved} ->
+                conn
+                |> put_status(:unprocessable_entity)
+                |> json(%{
+                  error: "handle_permanently_reserved",
+                  message: "This handle is permanently reserved and unavailable."
+                })
+
+              {:error, :handle_taken} ->
+                conn
+                |> put_status(:unprocessable_entity)
+                |> json(%{error: "handle_taken", message: "This handle is already taken."})
+
+              {:error, %Ecto.Changeset{} = changeset} ->
+                conn
+                |> put_status(:unprocessable_entity)
+                |> json(KollectiveWeb.ChangesetJSON.error(%{changeset: changeset}))
+
+              {:error, _reason} ->
+                conn
+                |> put_status(:unprocessable_entity)
+                |> json(%{error: "Failed to update organization profile."})
             end
         end
     end

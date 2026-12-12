@@ -143,6 +143,11 @@ defmodule KollectiveWeb.PostJSON do
       text: post.text || post.content,
       title: Map.get(post, :summary) || Map.get(post, :spoiler_text) || nil,
       category: Map.get(post, :category),
+      target_scope: post.target_scope && to_string(post.target_scope),
+      target_state: Map.get(post.metadata || %{}, "target_state"),
+      target_cities: Map.get(post.metadata || %{}, "target_cities", []),
+      target_constituencies: Map.get(post.metadata || %{}, "target_constituencies", []),
+      origin_state: post.origin_state,
       inserted_at: Calendar.strftime(post.inserted_at, "%Y-%m-%dT%H:%M:%SZ"),
       published_at:
         (Map.get(post, :published_at) &&

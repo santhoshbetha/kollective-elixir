@@ -601,6 +601,31 @@ defmodule Kollective.Posts.Posts do
       attrs["organization_id"] || attrs[:organization_id] ||
         if(user.type == :organization, do: user.id, else: nil)
 
+    # Opt-in cross-constituency targeting metadata (stored without schema churn).
+    target_state = attrs["target_state"] || attrs[:target_state]
+    target_cities = attrs["target_cities"] || attrs[:target_cities]
+    target_constituencies = attrs["target_constituencies"] || attrs[:target_constituencies]
+
+    target_metadata =
+      %{
+        "target_state" => target_state,
+        "target_cities" => target_cities,
+        "target_constituencies" => target_constituencies
+      }
+      |> Enum.reject(fn {_key, value} -> is_nil(value) or value == [] end)
+      |> Map.new()
+
+    attrs =
+      if map_size(target_metadata) > 0 do
+        Map.put(
+          attrs,
+          "metadata",
+          Map.merge(attrs["metadata"] || attrs[:metadata] || %{}, target_metadata)
+        )
+      else
+        attrs
+      end
+
     final_attrs =
       attrs
       |> Map.put("user_id", user.id)

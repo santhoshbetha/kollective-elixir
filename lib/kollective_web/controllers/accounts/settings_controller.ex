@@ -372,6 +372,13 @@ defmodule KollectiveWeb.SettingsController do
         privacy = params["privacy"] || params["privacy_preferences"]
         dm_privacy = params["dm_privacy"] || get_in(params, ["privacy", "dm_privacy"])
 
+        enable_constituency_targeting =
+          Map.get(
+            params,
+            "enable_constituency_targeting",
+            Map.get(params, "constituency_targeting")
+          )
+
         current_settings = user.settings || %{}
 
         updated_settings =
@@ -386,6 +393,12 @@ defmodule KollectiveWeb.SettingsController do
           end)
           |> then(fn settings ->
             if is_map(privacy), do: Map.put(settings, "privacy", privacy), else: settings
+          end)
+          |> then(fn settings ->
+            if is_boolean(enable_constituency_targeting),
+              do:
+                Map.put(settings, "enable_constituency_targeting", enable_constituency_targeting),
+              else: settings
           end)
 
         changes = %{settings: updated_settings}

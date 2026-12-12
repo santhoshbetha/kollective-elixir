@@ -65,6 +65,22 @@ defmodule KollectiveWeb.SettingsControllerTest do
     end
   end
 
+  test "persists cross-constituency targeting preference", %{conn: conn, user: user} do
+    token = Accounts.generate_user_session_token(user)
+
+    response =
+      conn
+      |> Plug.Conn.put_req_header("authorization", "Bearer #{token}")
+      |> post(~p"/api/v1/settings/preferences", %{"enable_constituency_targeting" => true})
+      |> json_response(200)
+
+    assert response["status"] in [nil, "success", "ok"]
+
+    assert Kollective.Repo.get!(Kollective.Accounts.User, user.id).settings[
+             "enable_constituency_targeting"
+           ] == true
+  end
+
   describe "GET /api/v1/users/settings - JSON API" do
     test "returns user settings for authenticated user", %{conn: conn, user: user} do
       # ➕ Step 1: Generate a fresh valid session token for your user fixture

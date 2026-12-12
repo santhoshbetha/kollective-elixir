@@ -758,6 +758,8 @@ defmodule Kollective.Accounts.User do
       :bio,
       :location,
       :city_name,
+      :state,
+      :country,
       :badge_type,
       :avatar_url,
       :cover_image_url,

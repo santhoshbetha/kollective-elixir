@@ -298,6 +298,68 @@ defmodule Kollective.Accounts.Organizations do
   end
 
   @doc """
+  Updates an organization profile including its @handle with anti-squatting checks.
+  """
+  def update_organization_profile(%User{type: :organization} = org, attrs) do
+    requested_handle = attrs["username"] || attrs["handle"] || attrs[:username] || attrs[:handle]
+    changeset = User.profile_changeset(org, attrs)
+    current_handle = String.downcase(org.username)
+
+    case normalize_requested_handle(requested_handle) do
+      nil ->
+        Repo.update(changeset)
+
+      handle when handle == current_handle ->
+        Repo.update(changeset)
+
+      handle ->
+        cond do
+          reserved_handle?(handle) ->
+            {:error, :reserved_handle}
+
+          permanently_reserved_handle?(handle) ->
+            {:error, :handle_permanently_reserved}
+
+          handle_taken_by_other?(handle, org.id) ->
+            {:error, :handle_taken}
+
+          true ->
+            changeset = Ecto.Changeset.put_change(changeset, :username, handle)
+
+            if changeset.valid? do
+              Repo.update(changeset)
+            else
+              {:error, changeset}
+            end
+        end
+    end
+  end
+
+  defp handle_taken_by_other?(handle, org_id) do
+    case get_user_by_username_ci(handle) do
+      %User{id: id} -> id != org_id
+      _ -> false
+    end
+  end
+
+  defp normalize_requested_handle(nil), do: nil
+
+  defp normalize_requested_handle(handle) do
+    handle
+    |> to_string()
+    |> String.trim()
+    |> String.trim_leading("@")
+    |> String.downcase()
+    |> String.replace(~r/[^a-z0-9_]+/u, "_")
+    |> String.trim("_")
+    |> String.slice(0, 20)
+    |> case do
+      "" -> nil
+      value -> value
+    end
+  end
+
+  @doc """
   Soft-deletes an organization while permanently retaining its handle.
   Ownership must be checked by the caller/controller.
   """

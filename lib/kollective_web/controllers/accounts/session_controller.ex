@@ -268,6 +268,12 @@ defmodule KollectiveWeb.SessionController do
                 avatar: org_data.avatar,
                 avatar_url: org_data.avatar,
                 banner_url: org_data.banner,
+                state: org.state,
+                city_name: org.city_name,
+                country: org.country,
+                district_l1_id: org.district_l1_id,
+                district_l2_id: org.district_l2_id,
+                district_l3_id: org.district_l3_id,
                 role: to_string(role)
               }
 

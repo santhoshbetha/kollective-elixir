@@ -72,6 +72,23 @@ defmodule Kollective.OrganizationsTest do
            }) in [{:error, :handle_permanently_reserved}, {:error, :handle_taken}]
   end
 
+  test "update_organization_profile/2 updates handle and jurisdiction safely", %{org_alpha: org} do
+    assert {:ok, updated} =
+             Organizations.update_organization_profile(org, %{
+               "username" => "alpha_network",
+               "state" => "Texas",
+               "city_name" => "Austin",
+               "country" => "US"
+             })
+
+    assert updated.username == "alpha_network"
+    assert updated.state == "Texas"
+    assert updated.city_name == "Austin"
+
+    assert {:error, :reserved_handle} =
+             Organizations.update_organization_profile(updated, %{"username" => "admin"})
+  end
+
   test "soft_delete_organization/1 locks the handle and removes memberships", %{org_alpha: org} do
     member = user_fixture()
 
