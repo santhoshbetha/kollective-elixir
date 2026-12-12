@@ -6,7 +6,8 @@ defmodule KollectiveWeb.UserRelationshipController do
   alias Kollective.Accounts.UserRelationship
 
   def toggle_follow(conn, %{"target_id" => target_id}) do
-    source_id = conn.assigns.current_user.id
+    source_id =
+      (conn.assigns[:actor] || conn.assigns.current_user).id
 
     case Users.follow_user(source_id, target_id) do
       {:ok, {:ok, :followed}} ->

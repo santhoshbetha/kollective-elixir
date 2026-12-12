@@ -24,12 +24,16 @@ defmodule KollectiveWeb.Plugs.AssignOrganization do
 
     context_header_id =
       case get_req_header(conn, "x-workspace-context-id") do
-        [id] when id != "" -> id
+        [id] when id != "" ->
+          id
+
         _ ->
           case get_req_header(conn, "x-active-account-id") do
             [id] when id not in ["", "personal", "usr-1"] ->
               if user && to_string(user.id) == to_string(id), do: nil, else: id
-            _ -> nil
+
+            _ ->
+              nil
           end
       end
 
@@ -44,12 +48,14 @@ defmodule KollectiveWeb.Plugs.AssignOrganization do
         conn
         |> assign(:current_org_id, to_string(org.id))
         |> assign(:org_role, role)
+        |> assign(:actor, org)
 
       # 2. No target org specified and APIAuth is in personal mode
       is_nil(target_org_id) ->
         conn
         |> assign(:current_org_id, nil)
         |> assign(:org_role, nil)
+        |> assign(:actor, user)
 
       # 3. Target org requested, but user is unauthenticated
       is_nil(user) ->
@@ -67,6 +73,7 @@ defmodule KollectiveWeb.Plugs.AssignOrganization do
         conn
         |> assign(:current_org_id, to_string(org.id))
         |> assign(:org_role, role)
+        |> assign(:actor, org)
 
       # 5. Target org requested and needs verification
       true ->
@@ -81,6 +88,7 @@ defmodule KollectiveWeb.Plugs.AssignOrganization do
             |> assign(:active_account_id, to_string(org.id))
             |> assign(:account_type, org.type)
             |> assign(:permissions, permissions)
+            |> assign(:actor, org)
 
           _ ->
             conn

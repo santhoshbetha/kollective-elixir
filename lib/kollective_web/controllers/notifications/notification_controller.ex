@@ -4,16 +4,28 @@ defmodule KollectiveWeb.NotificationController do
   alias Kollective.Notifications.Notifications
   alias KollectiveWeb.NotificationJSON
 
+  # Membership/security signals belong to owners and admins. Contributors may
+  # still see org social activity (likes, replies, mentions) but not these.
+  @org_admin_only_types ~w(
+    membership_request
+    member_joined
+    member_removed
+    role_changed
+    ownership_transferred
+    security_alert
+    organization_security
+  )
+
   # ─── ACTION 1: LIST CHRONOLOGICAL ACTIVITY ALERTS ───
   # GET /api/v1/notifications?limit=20&cursor=01J0A...
   def index(conn, params) do
-    user = conn.assigns.current_user
+    actor = conn.assigns[:actor] || conn.assigns.current_user
     opts = notification_opts(conn)
 
     # Fetch alerts with a truthful look-ahead cursor. `next_cursor` stays nil
-    # once the user's history is exhausted so the client stops paginating.
+    # once the active identity's history is exhausted.
     %{notifications: alerts, next_cursor: next_cursor, has_more: has_more} =
-      Notifications.list_user_notifications(user.id, params, opts)
+      Notifications.list_user_notifications(actor.id, params, opts)
 
     conn
     |> put_status(:ok)
@@ -27,9 +39,9 @@ defmodule KollectiveWeb.NotificationController do
 
   # POST /api/v1/notifications/mark_as_read
   def mark_as_read(conn, _params) do
-    user_id = conn.assigns.current_user.id
+    actor = conn.assigns[:actor] || conn.assigns.current_user
     opts = notification_opts(conn)
-    {count, _} = Notifications.mark_all_as_read(user_id, opts)
+    {count, _} = Notifications.mark_all_as_read(actor.id, opts)
 
     conn
     |> put_status(:ok)
@@ -38,9 +50,9 @@ defmodule KollectiveWeb.NotificationController do
 
   # POST /api/v1/notifications/:id/mark_as_read
   def mark_as_read_one(conn, %{"id" => id}) do
-    user_id = conn.assigns.current_user.id
+    actor = conn.assigns[:actor] || conn.assigns.current_user
     opts = notification_opts(conn)
-    {count, _} = Notifications.mark_as_read(user_id, id, opts)
+    {count, _} = Notifications.mark_as_read(actor.id, id, opts)
 
     conn
     |> put_status(:ok)
@@ -49,9 +61,9 @@ defmodule KollectiveWeb.NotificationController do
 
   # GET /api/v1/notifications/unread_count
   def unread_count(conn, _params) do
-    user_id = conn.assigns.current_user.id
+    actor = conn.assigns[:actor] || conn.assigns.current_user
     opts = notification_opts(conn)
-    count = Notifications.count_unread_notifications(user_id, opts)
+    count = Notifications.count_unread_notifications(actor.id, opts)
 
     conn
     |> put_status(:ok)
@@ -59,15 +71,25 @@ defmodule KollectiveWeb.NotificationController do
   end
 
   defp notification_opts(conn) do
-    case conn.assigns[:current_organization] do
-      %{id: org_id} ->
-        [organization_id: org_id]
+    org_opts =
+      case conn.assigns[:current_organization] do
+        %{id: org_id} ->
+          [organization_id: org_id]
 
-      _ ->
-        case conn.assigns[:current_org_id] do
-          org_id when is_binary(org_id) and org_id != "" -> [organization_id: org_id]
-          _ -> [organization_id: nil]
-        end
+        _ ->
+          case conn.assigns[:current_org_id] do
+            org_id when is_binary(org_id) and org_id != "" -> [organization_id: org_id]
+            _ -> [organization_id: nil]
+          end
+      end
+
+    role = to_string(conn.assigns[:org_role] || "")
+    org_actor? = is_binary(conn.assigns[:current_org_id]) and conn.assigns[:current_org_id] != ""
+
+    if org_actor? and role not in ["owner", "admin"] do
+      Keyword.put(org_opts, :exclude_types, @org_admin_only_types)
+    else
+      org_opts
     end
   end
 end

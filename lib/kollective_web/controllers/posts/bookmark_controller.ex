@@ -8,13 +8,13 @@ defmodule KollectiveWeb.BookmarkController do
   # GET /api/v1/bookmarks
   # Supported params for endless scrolling loaders: ?limit=20&cursor=01J0A...
   def index(conn, params) do
-    user = conn.assigns.current_user
+    actor = conn.assigns[:actor] || conn.assigns.current_user
 
-    # Fetch preloaded post list maps in exactly one pass
-    posts = Posts.list_bookmarked_posts(user, params)
+    # Fetch preloaded post list maps in exactly one pass for the active identity
+    posts = Posts.list_bookmarked_posts(actor, params)
     next_cursor = if posts != [], do: List.last(posts).bookmark_cursor_id, else: nil
 
-    hydrated_posts = Posts.hydrate_virtual_fields(posts, user)
+    hydrated_posts = Posts.hydrate_virtual_fields(posts, actor)
 
     conn
     |> put_status(:ok)
@@ -27,9 +27,9 @@ defmodule KollectiveWeb.BookmarkController do
 
   # POST /api/v1/posts/:post_id/bookmark
   def toggle(conn, %{"post_id" => post_id}) do
-    user = conn.assigns.current_user
+    actor = conn.assigns[:actor] || conn.assigns.current_user
 
-    case Posts.toggle_bookmark_post(user, post_id) do
+    case Posts.toggle_bookmark_post(actor, post_id) do
       {:ok, :inserted} ->
         conn
         |> put_status(:ok)
@@ -58,9 +58,9 @@ defmodule KollectiveWeb.BookmarkController do
   # DELETE /api/v1/bookmarks/:bookmark_id
   # DELETE /api/v1/posts/:post_id/bookmark
   def delete(conn, %{"bookmark_id" => bookmark_id}) do
-    user = conn.assigns.current_user
+    actor = conn.assigns[:actor] || conn.assigns.current_user
 
-    case Posts.delete_bookmark_post(user, bookmark_id) do
+    case Posts.delete_bookmark_post(actor, bookmark_id) do
       :ok ->
         conn
         |> put_status(:ok)

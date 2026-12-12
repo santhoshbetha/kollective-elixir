@@ -477,8 +477,16 @@ defmodule Kollective.AccountsTest do
       # Initially no owners
       assert Accounts.count_organization_owners(org.id) == 0
 
-      # Create invite for user1 as owner
-      {:ok, membership1} = Accounts.create_invite(org.id, user1.email, :owner)
+      # Set up an ownership membership directly: owner invites are intentionally
+      # unavailable outside the transfer-ownership flow.
+      {:ok, membership1} =
+        Kollective.Repo.insert(%Kollective.Accounts.OrganizationMembership{
+          user_id: user1.id,
+          organization_id: org.id,
+          role: :owner,
+          status: :pending
+        })
+
       assert membership1.role == :owner
       assert membership1.status == :pending
 

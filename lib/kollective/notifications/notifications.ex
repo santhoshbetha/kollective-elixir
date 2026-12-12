@@ -377,15 +377,24 @@ defmodule Kollective.Notifications.Notifications do
   defp get_opt(_opts, _key), do: nil
 
   defp scope_notification_context(query, user_id, opts) do
-    case get_opt(opts, :organization_id) do
-      nil ->
-        from(n in query, where: n.user_id == ^user_id and is_nil(n.organization_id))
+    scoped =
+      case get_opt(opts, :organization_id) do
+        nil ->
+          from(n in query, where: n.user_id == ^user_id and is_nil(n.organization_id))
 
-      org_id ->
-        from(n in query,
-          where:
-            n.organization_id == ^org_id or (n.user_id == ^org_id and is_nil(n.organization_id))
-        )
+        org_id ->
+          from(n in query,
+            where:
+              n.organization_id == ^org_id or (n.user_id == ^org_id and is_nil(n.organization_id))
+          )
+      end
+
+    case get_opt(opts, :exclude_types) do
+      excluded when is_list(excluded) and excluded != [] ->
+        from(n in scoped, where: n.type not in ^excluded)
+
+      _ ->
+        scoped
     end
   end
 

@@ -19,11 +19,11 @@ defmodule KollectiveWeb.PostController do
   # Accessible options via query string: ?category=voice&scope=local&sort=top&cursor=432
   def index(conn, params) do
     # e.g., Request hits: /api/v1/posts?scope=state&category=voice&cursor=891
-    current_user = conn.assigns.current_user
+    actor = conn.assigns[:actor] || conn.assigns.current_user
 
     # Call the fully unified, paginated, and geofenced engine
     %{entries: entries, next_cursor: next_cursor} =
-      Posts.list_posts_for_feed(current_user, params)
+      Posts.list_posts_for_feed(actor, params)
 
     serialized_posts = PostJSON.index(%{entries: entries})
 

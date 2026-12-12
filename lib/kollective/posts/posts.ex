@@ -1362,7 +1362,7 @@ defmodule Kollective.Posts.Posts do
     home_feed_condition =
       dynamic(
         [p, u],
-        p.user_id in ^author_ids_pool or
+        p.user_id in ^author_ids_pool or p.organization_id in ^author_ids_pool or
           (p.visibility == "public" and ^geo_condition and p.status == :published)
       )
 

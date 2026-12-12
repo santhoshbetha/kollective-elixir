@@ -6,11 +6,12 @@ defmodule KollectiveWeb.FeedController do
 
   # GET /api/v1/timeline/home
   def home(conn, params) do
-    user = conn.assigns.current_user
+    actor = conn.assigns[:actor] || conn.assigns.current_user
 
-    # Fetch pre-compiled, hydrated dataset batch
+    # Fetch pre-compiled, hydrated dataset batch under the active identity
+    # (personal user or organization workspace).
     %{entries: entries, next_cursor: next_cursor} =
-      Posts.list_home_feed(user, limit: 20, after: params["after"])
+      Posts.list_home_feed(actor, limit: 20, after: params["after"])
 
     conn
     |> put_status(:ok)
@@ -24,11 +25,11 @@ defmodule KollectiveWeb.FeedController do
   # GET /api/v1/communities/feed
   # Expected query params from React: ?scope=local&cursor=TIMESTAMP,ID
   def feed(conn, params) do
-    current_user = conn.assigns.current_user
+    actor = conn.assigns[:actor] || conn.assigns.current_user
 
     # Directly dispatch params into the unified engine
     %{entries: entries, next_cursor: next_cursor} =
-      Posts.list_posts_for_feed(current_user, params)
+      Posts.list_posts_for_feed(actor, params)
 
     conn
     |> put_status(:ok)

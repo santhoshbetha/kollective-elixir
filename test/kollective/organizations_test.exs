@@ -100,6 +100,14 @@ defmodule Kollective.OrganizationsTest do
       # Inviting non-existent email returns error
       assert Organizations.create_invite(org_alpha.id, "unknown@test.com", :contributor) ==
                {:error, :user_not_found}
+
+      # Ownership is never granted through invitations; only transfer_ownership
+      # may promote someone to :owner.
+      assert Organizations.create_invite(org_alpha.id, user.email, :owner) ==
+               {:error, :invalid_role}
+
+      assert Organizations.create_invite(org_alpha.id, user.email, :editor) ==
+               {:error, :invalid_role}
     end
 
     test "resend_invite/2 enqueues notification or returns authorization error", %{

@@ -42,13 +42,13 @@ defmodule Kollective.Accounts.Organizations do
       when action in [:approved, :rejected] do
     membership = Repo.get!(OrganizationMembership, membership_id)
 
-    # 1. ENFORCE OWNERSHIP SECURITY: Verify the manager is an approved ADMIN of the organization
+    # 1. ENFORCE OWNERSHIP SECURITY: Verify the manager is an approved ADMIN or OWNER
     is_admin? =
       Repo.exists?(
         from(m in OrganizationMembership,
           where:
             m.organization_id == ^membership.organization_id and m.user_id == ^manager.id and
-              m.role == :admin and m.status == :approved
+              m.role in [:admin, :owner] and m.status in [:approved, :active]
         )
       )
 
@@ -234,55 +234,60 @@ defmodule Kollective.Accounts.Organizations do
   def create_invite(org_id, identifier, role) do
     normalized = identifier |> to_string() |> String.trim()
     username = String.trim_leading(normalized, "@")
+    role = to_string(role)
 
-    user =
-      Repo.get_by(User, email: normalized) ||
-        Repo.get_by(User, username: username)
+    if role not in ["admin", "contributor"] do
+      {:error, :invalid_role}
+    else
+      user =
+        Repo.get_by(User, email: normalized) ||
+          Repo.get_by(User, username: username)
 
-    case user do
-      nil ->
-        {:error, :user_not_found}
+      case user do
+        nil ->
+          {:error, :user_not_found}
 
-      user ->
-        org = Repo.get!(User, org_id)
-        attrs = %{organization_id: org_id, user_id: user.id, role: role, status: "pending"}
+        user ->
+          org = Repo.get!(User, org_id)
+          attrs = %{organization_id: org_id, user_id: user.id, role: role, status: "pending"}
 
-        # Wrap everything in a transaction to ensure database consistency
-        Repo.transaction(fn ->
-          case insert_or_update_invite(attrs) do
-            {:ok, membership} ->
-              # 1. Asynchronous Email Delivery
-              Task.start(fn ->
-                recipient_name = Map.get(user, :display_name) || user.username
-                org_name = Map.get(org, :display_name) || org.username
+          # Wrap everything in a transaction to ensure database consistency
+          Repo.transaction(fn ->
+            case insert_or_update_invite(attrs) do
+              {:ok, membership} ->
+                # 1. Asynchronous Email Delivery
+                Task.start(fn ->
+                  recipient_name = Map.get(user, :display_name) || user.username
+                  org_name = Map.get(org, :display_name) || org.username
 
-                OrganizationMailer.invite_notification_email(
-                  user.email,
-                  recipient_name,
-                  org_name,
-                  role
+                  OrganizationMailer.invite_notification_email(
+                    user.email,
+                    recipient_name,
+                    org_name,
+                    role
+                  )
+                  |> OrganizationMailer.deliver()
+                end)
+
+                # 2. Real-Time In-App WebSocket Broadcast
+                # This targets the global channel topic for the explicit user account
+                KollectiveWeb.Endpoint.broadcast!(
+                  "users_socket:#{user.id}",
+                  "new_invitation_received",
+                  %{
+                    id: membership.id,
+                    org_name: org.display_name,
+                    role: role
+                  }
                 )
-                |> OrganizationMailer.deliver()
-              end)
 
-              # 2. Real-Time In-App WebSocket Broadcast
-              # This targets the global channel topic for the explicit user account
-              KollectiveWeb.Endpoint.broadcast!(
-                "users_socket:#{user.id}",
-                "new_invitation_received",
-                %{
-                  id: membership.id,
-                  org_name: org.display_name,
-                  role: role
-                }
-              )
+                membership
 
-              membership
-
-            {:error, changeset} ->
-              Repo.rollback(changeset)
-          end
-        end)
+              {:error, changeset} ->
+                Repo.rollback(changeset)
+            end
+          end)
+      end
     end
   end
 
@@ -462,7 +467,23 @@ defmodule Kollective.Accounts.Organizations do
   def count_organization_owners(org_id) do
     Repo.one(
       from(m in OrganizationMembership,
-        where: m.organization_id == ^org_id and m.role == :owner and m.status == :approved,
+        where:
+          m.organization_id == ^org_id and m.role == :owner and m.status in [:approved, :active],
+        select: count(m.id)
+      )
+    ) || 0
+  end
+
+  @doc """
+  Counts approved owner/admin-level members. Used to protect the last
+  administrative account from being removed.
+  """
+  def count_organization_admins(org_id) do
+    Repo.one(
+      from(m in OrganizationMembership,
+        where:
+          m.organization_id == ^org_id and m.role in [:owner, :admin] and
+            m.status in [:approved, :active],
         select: count(m.id)
       )
     ) || 0
@@ -517,6 +538,9 @@ defmodule Kollective.Accounts.Organizations do
       membership.role in [:owner, "owner"] ->
         # Absolute owners must transfer ownership first
         {:error, :cannot_remove_owner}
+
+      membership.role in [:admin, "admin"] and count_organization_admins(org_id) <= 1 ->
+        {:error, :cannot_remove_last_admin}
 
       true ->
         Ecto.Multi.new()

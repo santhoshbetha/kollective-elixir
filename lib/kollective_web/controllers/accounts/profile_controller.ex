@@ -131,7 +131,7 @@ defmodule KollectiveWeb.ProfileController do
             data:
               KollectiveWeb.AccountJSON.show(%{
                 user: user_profile,
-                for: current_user
+                for: conn.assigns[:actor] || current_user
               })
           })
         end
@@ -202,7 +202,11 @@ defmodule KollectiveWeb.ProfileController do
           %{entries: users, next_cursor: next_cursor} =
             Accounts.list_followers(target_user, params)
 
-          serialized = KollectiveWeb.AccountJSON.index(%{users: users, for: current_user})
+          serialized =
+            KollectiveWeb.AccountJSON.index(%{
+              users: users,
+              for: conn.assigns[:actor] || current_user
+            })
 
           conn
           |> put_status(:ok)
@@ -242,7 +246,11 @@ defmodule KollectiveWeb.ProfileController do
           %{entries: users, next_cursor: next_cursor} =
             Accounts.list_following(target_user, params)
 
-          serialized = KollectiveWeb.AccountJSON.index(%{users: users, for: current_user})
+          serialized =
+            KollectiveWeb.AccountJSON.index(%{
+              users: users,
+              for: conn.assigns[:actor] || current_user
+            })
 
           conn
           |> put_status(:ok)

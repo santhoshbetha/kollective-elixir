@@ -3,7 +3,7 @@ defmodule KollectiveWeb.OrganizationAdminController do
   import Ecto.Query, only: [from: 2]
 
   alias Kollective.Repo
-  alias Kollective.Accounts.Accounts
+  alias Kollective.Accounts.{Accounts, Organizations}
   alias Kollective.Accounts.OrganizationMembership
   alias KollectiveWeb.OrganizationAdminJSON
 
@@ -19,7 +19,7 @@ defmodule KollectiveWeb.OrganizationAdminController do
           from(m in OrganizationMembership,
             where:
               m.organization_id == ^org_id and m.user_id == ^manager.id and
-                m.role in [:admin, :owner] and m.status == :approved
+                m.role in [:admin, :owner] and m.status in [:approved, :active]
           )
         )
 
@@ -83,6 +83,31 @@ defmodule KollectiveWeb.OrganizationAdminController do
         conn
         |> put_status(:bad_request)
         |> json(%{error: "validation_error", message: "Cannot remove the last Owner."})
+
+      target_membership.role == :owner ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{
+          error: "validation_error",
+          message: "Ownership changes must use the Transfer Ownership flow."
+        })
+
+      new_role == :owner ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{
+          error: "validation_error",
+          message: "Ownership changes must use the Transfer Ownership flow."
+        })
+
+      new_role in [:admin, :contributor] and target_membership.role == :admin and
+        new_role == :contributor and Organizations.count_organization_admins(org_id) <= 1 ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{
+          error: "validation_error",
+          message: "Cannot demote the last remaining administrator."
+        })
 
       true ->
         case Accounts.update_organization_membership(target_membership, %{role: new_role}) do

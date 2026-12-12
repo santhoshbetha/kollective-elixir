@@ -54,7 +54,7 @@ defmodule KollectiveWeb.OrganizationAdminControllerTest do
         |> get("/api/v1/organizations/#{org.id}/requests")
         |> json_response(403)
 
-      assert res["error"] == "unauthorized"
+      assert res["error"] =~ "not a member"
     end
   end
 

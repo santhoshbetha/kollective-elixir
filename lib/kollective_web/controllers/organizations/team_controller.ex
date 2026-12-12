@@ -72,6 +72,11 @@ defmodule KollectiveWeb.TeamController do
         |> put_status(:bad_request)
         |> json(%{error: "You must transfer brand ownership before removing this profile."})
 
+      {:error, :cannot_remove_last_admin} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{error: "You cannot remove the last remaining administrator."})
+
       {:error, :not_found} ->
         conn
         |> put_status(:not_found)

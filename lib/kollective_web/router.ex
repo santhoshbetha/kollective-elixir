@@ -185,7 +185,7 @@ defmodule KollectiveWeb.Router do
   end
 
   scope "/api/v1", KollectiveWeb do
-    pipe_through([:api, :api_authenticated])
+    pipe_through([:api, :api_authenticated, :org_context])
 
     # List blocked/muted user indices for the settings panels
     get("/relationships", RelationshipController, :index)
@@ -233,6 +233,10 @@ defmodule KollectiveWeb.Router do
     # Public Search and Request Pipelines
     post("/organizations", OrganizationController, :create_organization)
     post("/organizations/:org_id/join", OrganizationController, :join_request)
+  end
+
+  scope "/api/v1", KollectiveWeb do
+    pipe_through([:api, :api_authenticated, :org_context, :require_org_admin])
 
     # Internal Corporate Governance Panels
     get("/organizations/:org_id/requests", OrganizationAdminController, :pending_members)
@@ -290,15 +294,21 @@ defmodule KollectiveWeb.Router do
     # Handled by OrganizationController
     put("/profile", OrganizationController, :update_profile)
 
-    # Handled by TeamController
+    # Handled by TeamController — read-only roster visibility for contributors.
     get("/members", TeamController, :index)
-    delete("/members/:user_id", TeamController, :remove_member)
 
     # Handled by AuditLogController (from previous step)
     get("/audit-logs", AuditLogController, :index)
 
     # endpoint to fulfill the React TeamManagement.jsx fetching requirement
     get("/pending-invites", TeamController, :pending_invites)
+  end
+
+  # Destructive roster mutations require an owner/admin, never a contributor.
+  scope "/api/v1/org-settings", KollectiveWeb do
+    pipe_through([:api, :api_authenticated, :org_context, :require_org, :require_org_admin])
+
+    delete("/members/:user_id", TeamController, :remove_member)
   end
 
   # =========================================================================
@@ -329,7 +339,7 @@ defmodule KollectiveWeb.Router do
   end
 
   scope "/api/v1", KollectiveWeb do
-    pipe_through([:api, KollectiveWeb.Plugs.OptionalAPIAuth])
+    pipe_through([:api, KollectiveWeb.Plugs.OptionalAPIAuth, :org_context])
 
     # 👤 Account Profiles & Profile Timeline Posts (Optional Auth)
     get("/accounts/:username_or_id", ProfileController, :show)
@@ -559,7 +569,7 @@ defmodule KollectiveWeb.Router do
   end
 
   scope "/api/v1", KollectiveWeb do
-    pipe_through([:api, :api_authenticated])
+    pipe_through([:api, :api_authenticated, :org_context])
 
     # ─── 🏷️ FRONTEND-COMPLIANT QUERY STRING HASHTAG REPO ───
     # GET /api/discovery/hashtag?tag=grassroots&cursor=01J0A...&category=voice
@@ -587,7 +597,7 @@ defmodule KollectiveWeb.Router do
   end
 
   scope "/api/v1", KollectiveWeb do
-    pipe_through([:api, :api_authenticated])
+    pipe_through([:api, :api_authenticated, :org_context])
 
     # Bookmark Timeline Feed & Action Switches
     get("/bookmarks", BookmarkController, :index)
@@ -889,7 +899,7 @@ defmodule KollectiveWeb.Router do
   end
 
   scope "/api/v1", KollectiveWeb do
-    pipe_through([:api, :api_authenticated])
+    pipe_through([:api, :api_authenticated, :org_context])
 
     # ─── REAL-TIME USER NOTIFICATION ENGINE ───
     get("/notifications", NotificationController, :index)
