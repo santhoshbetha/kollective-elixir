@@ -2,6 +2,7 @@ defmodule Kollective.Notifications.NotificationsTest do
   use Kollective.DataCase, async: true
 
   import Kollective.Factory
+  import Ecto.Query
   alias Kollective.Notifications.Notifications
   alias Kollective.Notifications.Notification
 
@@ -80,6 +81,26 @@ defmodule Kollective.Notifications.NotificationsTest do
       assert notification.actor_id == actor.id
       assert notification.type == "reply"
       assert notification.target_id == reply.id
+    end
+
+    test "does not create the same reply notification twice", %{user: user, actor: actor} do
+      post = insert(:post, author: user)
+      reply = insert(:post, author: actor, in_reply_to_id: post.id, root_post_id: post.id)
+
+      assert {:ok, %Notification{}} = Notifications.notify_reply(user.id, actor.id, reply)
+
+      assert {:error, :duplicate_notification} =
+               Notifications.notify_reply(user.id, actor.id, reply)
+
+      count =
+        Kollective.Repo.aggregate(
+          from(n in Notification,
+            where: n.user_id == ^user.id and n.post_id == ^reply.id and n.type == "reply"
+          ),
+          :count
+        )
+
+      assert count == 1
     end
 
     test "does not deliver notification if thread is muted by recipient", %{

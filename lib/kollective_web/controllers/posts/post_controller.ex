@@ -765,15 +765,10 @@ defmodule KollectiveWeb.PostController do
                    %{reply: hydrated_reply, author_shadow_banned?: user.is_shadow_banned}}
                 )
 
-                if parent_post.user_id && parent_post.user_id != user.id do
-                  %{
-                    "recipient_id" => parent_post.user_id,
-                    "actor_id" => user.id,
-                    "reply_id" => hydrated_reply.id
-                  }
-                  |> Kollective.Workers.ReplyNotificationWorker.new()
-                  |> Oban.insert()
-                end
+                # Parent-author notifications are queued once inside
+                # Posts.create_reply/3 (NotifyParentAuthorWorker). Do not enqueue
+                # a second ReplyNotificationWorker here: it produced duplicate
+                # "replied to your post" notifications.
 
                 conn
                 |> put_status(:created)
@@ -896,15 +891,10 @@ defmodule KollectiveWeb.PostController do
                    %{reply: hydrated_reply, author_shadow_banned?: user.is_shadow_banned}}
                 )
 
-                if parent_post.user_id && parent_post.user_id != user.id do
-                  %{
-                    "recipient_id" => parent_post.user_id,
-                    "actor_id" => user.id,
-                    "reply_id" => hydrated_reply.id
-                  }
-                  |> Kollective.Workers.ReplyNotificationWorker.new()
-                  |> Oban.insert()
-                end
+                # Parent-author notifications are queued once inside
+                # Posts.create_reply/3 (NotifyParentAuthorWorker). Do not enqueue
+                # a second ReplyNotificationWorker here: it produced duplicate
+                # "replied to your post" notifications.
 
                 conn
                 |> put_status(:created)

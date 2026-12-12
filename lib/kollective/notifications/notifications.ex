@@ -92,21 +92,35 @@ defmodule Kollective.Notifications.Notifications do
       # "reply", "reblog", etc.
       type = determine_type(post)
 
-      # Build the notification properties
-      attrs =
-        %{
-          post_id: post.id,
-          target_id: post.id,
-          target_type: "Post",
-          metadata: %{preview: String.slice(post.content || "", 0, 40) <> "..."}
-        }
-        |> Map.merge(extra_attrs)
+      # Deduplicate: multiple delivery paths (service worker + controller worker)
+      # previously inserted the same reply notification twice.
+      already_notified? =
+        Repo.exists?(
+          from n in Notification,
+            where:
+              n.user_id == ^recipient_id and n.actor_id == ^actor_id and
+                n.post_id == ^post.id and n.type == ^type
+        )
 
-      # Reuse your primary notify engine to catch relationship locks automatically
-      notify(recipient_id, actor_id, type, attrs, %{
-        post_id: post.id,
-        preview: String.slice(post.content || "", 0, 40) <> "..."
-      })
+      if already_notified? do
+        {:error, :duplicate_notification}
+      else
+        # Build the notification properties
+        attrs =
+          %{
+            post_id: post.id,
+            target_id: post.id,
+            target_type: "Post",
+            metadata: %{preview: String.slice(post.content || "", 0, 40) <> "..."}
+          }
+          |> Map.merge(extra_attrs)
+
+        # Reuse your primary notify engine to catch relationship locks automatically
+        notify(recipient_id, actor_id, type, attrs, %{
+          post_id: post.id,
+          preview: String.slice(post.content || "", 0, 40) <> "..."
+        })
+      end
     else
       {:error, :thread_silenced_or_self}
     end
